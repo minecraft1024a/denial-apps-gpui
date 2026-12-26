@@ -1,0 +1,32 @@
+# Rust
+/target/
+**/target/
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+**/build/
+
+# Local dependency overrides (point at a local Denial checkout; never commit)
+pubspec_overrides.yaml
+**/pubspec_overrides.yaml
+
+# Local environment
+.env
+.env.*
+*.local
+
+# IDE / editor
+.idea/
+.vscode/
+*.iml
+
+# OS
+.DS_Store
+
+# Logs and temporary files
+*.log
+*.tmp
