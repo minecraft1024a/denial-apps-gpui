@@ -146,10 +146,12 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
   `SetTimezone` / `UpdatePackages` 与 `Progress` 信号，状态词与输入校验在共享 crate
   `crates/denial-greeter-oobe-protocol/`。密码只在内存与 D-Bus 消息中，服务经
   `chpasswd` 的 stdin 写入，不进入 argv / 日志。
-- Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`），同时读取
-  `/sys/class/net` 检测有 carrier 的物理以太网接口（`ethernet.rs`），在 Wi-Fi 步骤
-  显示已连接有线网络；更新步骤在没有已知网络连接（无 Wi-Fi 连接且无有线）时直接
-  显示未连接网络。更新由服务
+- Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`），扫描结果按
+  SSID 去重并跳过隐藏 / 空名网络，加入前按 SSID 从当前对象树重新解析 AccessPoint
+  （列表刷新导致 `not in the scan list` 时重扫重试）；同时读取 `/sys/class/net`
+  检测有 carrier 的物理以太网接口（`ethernet.rs`，排除 `usb0` 等 USB gadget），在
+  Wi-Fi 步骤显示已连接有线网络；更新步骤在没有已知网络连接（无 Wi-Fi 连接且无
+  有线）时直接显示未连接网络。更新由服务
   读取 `/etc/os-release`，直接运行发行版包管理器（pacman / apt-get / dnf / zypper /
   apk / xbps-install）的固定非交互命令，不经过 shell；没有受支持的包管理器时返回
   `unavailable`，更新步骤跳过而不是失败（ADR-0009）。启动包管理器前先检查默认
@@ -160,8 +162,9 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
 - 内置 GPUI 软键盘（ADR-0008）：字段聚焦时从窗口底部滑入，覆盖 ASCII / 数字 / 符号
   与 Shift / Backspace / Enter / 符号层，没有中文 IME；不依赖宿主提供 OSK，并把
   内置 OSK 高度接入键盘避让。启动时读取 `/sys/class/input`，检测到物理键盘时默认
-  不显示（配置 `keyboard.show_osk` 可覆盖为 `auto` / `always` / `never`）。这是
-  “禁止内嵌 OSK”规则在 OOBE 的例外。
+  不自动弹出，但输入框旁的键盘按钮可手动唤起 / 收起（配置
+  `keyboard.show_osk` 可覆盖为 `auto` / `always` / `never`）。这是“禁止内嵌 OSK”
+  规则在 OOBE 的例外。
 - 界面语言：语言步骤切换 English / 简体中文时立即更新全部文案、步骤条、输入框
   占位符、内置 OSK 的 `Enter` 与欢迎页问候，无需重启。
 

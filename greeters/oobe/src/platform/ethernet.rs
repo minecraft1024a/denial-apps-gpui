@@ -3,7 +3,8 @@
 //! the device has no Wi-Fi hardware at all).
 //!
 //! Only physical Ethernet interfaces with carrier up count: loopback,
-//! wireless devices, and virtual interfaces (bridges, tunnels, containers)
+//! wireless devices, virtual interfaces (bridges, tunnels, containers), and
+//! USB gadget links (the device side of a USB connection, such as `usb0`)
 //! are left out. Reading sysfs needs no privileges and changes nothing.
 
 use std::path::Path;
@@ -34,6 +35,11 @@ fn is_wired(root: &Path, name: &str) -> bool {
     if dir.join("wireless").exists() || !dir.join("device").exists() {
         return false;
     }
+    // A USB gadget interface (usb0) has a device link too, but it is the
+    // device side of a USB connection, not a wired network port.
+    if is_gadget(&dir) {
+        return false;
+    }
     // ARPHRD_ETHER.
     if read(&dir.join("type")).as_deref() != Some("1") {
         return false;
@@ -48,6 +54,29 @@ fn is_wired(root: &Path, name: &str) -> bool {
         Some(carrier) => carrier == "1",
         None => true,
     }
+}
+
+/// Whether the interface is a USB gadget link rather than a network port.
+fn is_gadget(dir: &Path) -> bool {
+    let uevent = read(&dir.join("uevent")).unwrap_or_default();
+    let device_uevent = read(&dir.join("device").join("uevent")).unwrap_or_default();
+    if has_gadget_devtype(&uevent) || has_gadget_devtype(&device_uevent) {
+        return true;
+    }
+    std::fs::read_link(dir.join("device"))
+        .ok()
+        .is_some_and(|target| {
+            target.components().any(|component| {
+                component
+                    .as_os_str()
+                    .to_string_lossy()
+                    .starts_with("gadget")
+            })
+        })
+}
+
+fn has_gadget_devtype(uevent: &str) -> bool {
+    uevent.lines().any(|line| line.trim() == "DEVTYPE=gadget")
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -101,6 +130,17 @@ mod tests {
                 std::fs::write(dir.join("carrier"), carrier).unwrap();
             }
         }
+
+        fn uevent(&self, name: &str, text: &str) {
+            std::fs::write(self.0.join(name).join("uevent"), text).unwrap();
+        }
+
+        fn gadget_device_link(&self, name: &str, target: &str) {
+            let device = self.0.join(name).join("device");
+            let _ = std::fs::remove_dir_all(&device);
+            let _ = std::fs::remove_file(&device);
+            std::os::unix::fs::symlink(target, device).unwrap();
+        }
     }
 
     impl Drop for Net {
@@ -129,6 +169,20 @@ mod tests {
         let net = Net::new();
         net.interface("enp2s0", false, true, "1", "up", None);
         assert_eq!(wired_in(&net.0).as_deref(), Some("enp2s0"));
+    }
+
+    #[test]
+    fn a_usb_gadget_link_is_not_a_wired_interface() {
+        let net = Net::new();
+        net.interface("usb0", false, true, "1", "up", Some("1"));
+        net.uevent("usb0", "DEVTYPE=gadget\nINTERFACE=usb0\n");
+        net.interface("enp5s0", false, true, "1", "up", Some("1"));
+        assert_eq!(wired_in(&net.0).as_deref(), Some("enp5s0"));
+
+        let net = Net::new();
+        net.interface("usb0", false, true, "1", "up", Some("1"));
+        net.gadget_device_link("usb0", "../../../devices/platform/gadget.0");
+        assert_eq!(wired_in(&net.0), None);
     }
 
     #[test]

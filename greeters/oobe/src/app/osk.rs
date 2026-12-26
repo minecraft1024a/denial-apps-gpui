@@ -28,6 +28,21 @@ pub enum Field {
     WifiPassword,
 }
 
+impl Field {
+    /// A stable name for element IDs.
+    pub fn id(self) -> &'static str {
+        match self {
+            Field::Username => "username",
+            Field::RealName => "real-name",
+            Field::Password => "password",
+            Field::Again => "again",
+            Field::RootPassword => "root-password",
+            Field::RootAgain => "root-again",
+            Field::WifiPassword => "wifi-password",
+        }
+    }
+}
+
 /// Which layer of keys is shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Layer {

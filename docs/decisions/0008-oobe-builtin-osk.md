@@ -43,6 +43,8 @@ Rust + GPUI，不引入 Flutter / Dart，也不依赖外部宿主 OSK。这是�
   `RootPassword` / `RootAgain` / `WifiPassword`）的 `cx.on_focus` / `on_blur` 驱动
   `Osk::show` / `hide`；字段聚焦时调用 `window.dismiss_virtual_keyboard()` 压住宿主
   OSK 请求；切换字段时保持显示；Back / Next / 关闭 sheet 先聚焦根节点收起键盘。
+  每个输入框右侧有键盘按钮，可手动显示 / 收起内置 OSK；即使检测到物理键盘（`auto`
+  模式默认不自动弹出）也能通过该按钮唤起，`never` 模式隐藏按钮。
 - 输入：字符键通过 `EntityInputHandler::replace_text_in_range(None, text, window, cx)`
   插入当前字段；Backspace / Enter 通过 `window.dispatch_action` 派发
   `denial_look_gpui::input::Backspace` / `Enter` 给当前聚焦字段（Enter 触发
@@ -71,8 +73,9 @@ Rust + GPUI，不引入 Flutter / Dart，也不依赖外部宿主 OSK。这是�
   `docs/architecture.md`、`docs/reuse.md`、`docs/decisions/README.md`、
   `greeters/oobe/packaging/greetd.toml` 已同步说明内置 OSK、能力范围与不再依赖宿主
   OSK。
-- 协议 / 配置：不新增配置项（OSK 始终随字段聚焦出现，尊重 reduced motion）；不新增
-  第三方依赖；继续使用 `denial_look_gpui::input` 与 Wayland `text-input-v3`。
+- 协议 / 配置：配置 `keyboard.show_osk` 取 `auto` / `always` / `never`（默认
+  `auto`：检测到物理键盘时不自动弹出，可用输入框旁键盘按钮手动唤起）；不新增第三方
+  依赖；继续使用 `denial_look_gpui::input` 与 Wayland `text-input-v3`。
 - 风险与后续：内置 OSK 只有单元测试与离线演示，尚未在真实触屏设备上验证；没有
   中文输入法；若未来 ADR-0001 的上游登录前宿主提供更好的 OSK / IME，可再评估是否
   改为复用（需要新的 ADR 标注取代本 ADR 的相关结论）。

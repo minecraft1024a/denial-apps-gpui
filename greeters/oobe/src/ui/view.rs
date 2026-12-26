@@ -271,8 +271,10 @@ fn steps_strip(view: &Oobe, layout: Layout) -> Div {
     strip.child(
         div()
             .absolute()
-            .left_0()
-            .right_0()
+            // The island's padding is outside the step columns; line the
+            // indicator up with the columns, not the padded island.
+            .left(px(pad))
+            .right(px(pad))
             .bottom(px(3.))
             .h(px(3.))
             .child(
@@ -1273,7 +1275,7 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                 .into_any_element(),
         );
     } else {
-        let field =
+        let mut field =
             |field: Field, label: &'static str, input: &gpui::Entity<TextInput>| -> Stateful<Div> {
                 let row = div()
                     .id(label)
@@ -1289,7 +1291,7 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                             .text_color(solid(look.accent_text))
                             .child(say(label).to_uppercase()),
                     )
-                    .child(field_box(look, input.clone()));
+                    .child(field_box(view, layout, field, input.clone(), cx));
                 if let Some(anchor) = view.field_anchor(field) {
                     row.anchor_scroll(Some(anchor.clone()))
                 } else {
@@ -1392,16 +1394,28 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
     parts
 }
 
-/// The shared text input in its box, as Settings draws one.
-fn field_box(look: &Look, input: gpui::Entity<TextInput>) -> Div {
-    denial_look_gpui::input::press_anywhere(div(), &input)
+/// The shared text input in its box, as Settings draws one, with a button
+/// that shows or hides the wizard's on-screen keyboard. The button stays
+/// available in `auto` mode even when a physical keyboard was found, so a
+/// keyboard cover cannot make the touch keyboard unreachable.
+fn field_box(
+    view: &Oobe,
+    layout: Layout,
+    field: Field,
+    input: gpui::Entity<TextInput>,
+    cx: &mut Context<Oobe>,
+) -> Div {
+    let look = &view.look;
+    let mut box_el = denial_look_gpui::input::press_anywhere(div(), &input)
         .w_full()
         .flex_none()
         .min_w_0()
         .h(px(TOUCH))
         .flex()
         .items_center()
-        .px(px(11.))
+        .gap(px(4.))
+        .pl(px(11.))
+        .pr(px(if view.osk_available { 4. } else { 11. }))
         .rounded(control_radius(look))
         .bg(control_fill(look))
         .text_color(solid(look.palette.foreground))
@@ -1411,7 +1425,42 @@ fn field_box(look: &Look, input: gpui::Entity<TextInput>) -> Div {
                 .min_w_0()
                 .text_color(solid(look.palette.foreground))
                 .child(input),
-        )
+        );
+    if view.osk_available {
+        let active = view.osk.shown && view.osk.focus == Some(field);
+        let ink = if active {
+            look.accent_text
+        } else {
+            look.palette.secondary
+        };
+        let hover = control_fill(look);
+        let pressed = color(look.palette.foreground, PRESSED_FILL);
+        box_el = box_el.child(
+            div()
+                .id(SharedString::from(format!("osk-toggle-{}", field.id())))
+                .flex_none()
+                .size(px(TOUCH))
+                .rounded(control_radius(look))
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(active, |d| d.bg(color(look.accent, 0.18)))
+                .when(!layout.compact, |d| {
+                    d.cursor_pointer().hover(move |s| s.bg(hover))
+                })
+                .active(move |s| s.bg(pressed))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        view.toggle_osk(field, window, cx);
+                    }),
+                )
+                .child(icon(Icon::Keyboard, px(18.), solid(ink))),
+        );
+    }
+    box_el
 }
 
 /// A labelled button inside an island; not live shows faint and does nothing.
@@ -1535,7 +1584,13 @@ fn sheet(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(fill("Password for {name}", &[("name", &network.name)])),
         )
-        .child(field_box(look, view.wifi_password.clone()))
+        .child(field_box(
+            view,
+            layout,
+            Field::WifiPassword,
+            view.wifi_password.clone(),
+            cx,
+        ))
         .child(
             div()
                 .flex()

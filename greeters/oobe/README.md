@@ -24,10 +24,12 @@ Denial Welcome 仍会按自己的标记运行。
   请求软键盘（字段聚焦时调用 `window.dismiss_virtual_keyboard()` 压住宿主 OSK）。
   这是对 AGENTS.md“禁止实现 / 内嵌 / 打包屏幕键盘”的**例外**，见
   [`docs/decisions/0008-oobe-builtin-osk.md`](../../docs/decisions/0008-oobe-builtin-osk.md)；
-  其他组件仍遵守原规则。**带物理键盘的设备默认不显示内置 OSK**：启动时读取
+  其他组件仍遵守原规则。**带物理键盘的设备默认不自动弹出内置 OSK**：启动时读取
   `/sys/class/input/input*/capabilities/key`，发现同时带字母 / 空格 / 退格 / 回车键
-  的实体键盘（排除 `virtual` / `uinput` 等虚拟设备）就关闭内置 OSK，物理键盘照常
-  输入；管理员可用配置 `keyboard.show_osk = "auto" | "always" | "never"` 覆盖。
+  的实体键盘（排除 `virtual` / `uinput` 等虚拟设备）就关闭自动弹出，物理键盘照常
+  输入；但每个输入框右侧都有键盘按钮，即使检测到物理键盘也能随时手动唤起 / 收起
+  内置 OSK（`never` 模式下按钮隐藏）。管理员可用配置
+  `keyboard.show_osk = "auto" | "always" | "never"` 覆盖默认行为。
   语言步骤切换语言会**立即**更新界面文案、步骤条、占位符与欢迎页问候，不需要重启
   （内置 OSK 文案、`Enter` 等也跟随切换）。
   **已知限制**：没有中文 / 日文等输入法（登录前没有
@@ -45,7 +47,7 @@ Denial Welcome 仍会按自己的标记运行。
 | --- | --- | --- |
 | 欢迎 | 页面正中显示当前系统语言的问候，其他语言在周围环上向外扩散、淡出并瞬移成别的语言（尊重 reduced motion），介绍将要设置的内容 | 无 |
 | 语言与时区 | 选择界面语言（English / 简体中文）与时区，立即调用系统服务设置 | `org.denialwm.Oobe1` → `org.freedesktop.locale1` / `timedate1` |
-| Wi-Fi | 显示已连接的有线网络（读取 `/sys/class/net` 的物理以太网接口与 carrier）；扫描并加入 Wi-Fi；开放网络直接加入，加密网络在密码 sheet 中输入 | NetworkManager 或 iwd（系统总线）；有线检测读取 sysfs，无 Wi-Fi 管理器时也有效 |
+| Wi-Fi | 显示已连接的有线网络（读取 `/sys/class/net` 的物理以太网接口与 carrier，排除 USB gadget 接口）；扫描并加入 Wi-Fi，按 SSID 去重并忽略隐藏 / 空名网络；开放网络直接加入，加密网络在密码 sheet 中输入；加入前按 SSID 重新解析当前 AccessPoint 路径，扫描列表过期时重新扫描重试 | NetworkManager 或 iwd（系统总线）；有线检测读取 sysfs，无 Wi-Fi 管理器时也有效 |
 | 更新 | 由用户决定“立即更新”或“暂时跳过”；没有已知网络连接（既无已加入的 Wi-Fi 也无有线连接）时页面直接显示“未连接网络”，只提供重试 / 跳过；开始后由系统服务再次检查默认路由、检测发行版并调用其包管理器升级；页面下方有可展开 / 收起的“命令输出”框，显示固定命令与包管理器输出 | `org.denialwm.Oobe1` → 发行版包管理器（pacman / apt-get / dnf / zypper / apk / xbps-install）；没有网络时显示“未连接网络”且不启动包管理器；没有受支持的包管理器时显示“不可用”并允许继续（ADR-0009） |
 | 账号 | 创建第一个本地用户（用户名、显示名、密码、登录 shell、附加组），用户密码与可选的 root 密码分两块显示，然后启动会话 | `org.denialwm.Oobe1` + greetd IPC |
 
@@ -80,7 +82,9 @@ Denial Welcome 仍会按自己的标记运行。
   字段聚焦时用 `ScrollHandle` / `ScrollAnchor` 把该字段滚到滚动区顶部，避免被
   内置 OSK 挡住。内置 OSK 的键同时响应鼠标与触摸（GPUI 把触摸 tap 合成为鼠标
   按下 / 抬起），键帽有按压反馈。
-- 有线网络：Wi-Fi 步骤通过 `/sys/class/net` 检测有 carrier 的物理以太网接口（排除 `lo`、无线与虚拟接口），状态栏显示“已连接有线网络”并改用有线图标；无 Wi-Fi 硬件但有有线时不再显示“此设备没有 Wi-Fi”的提示，仍可继续下一步。离线演示也会读取宿主机的有线状态（只读）。
+- 有线网络：Wi-Fi 步骤通过 `/sys/class/net` 检测有 carrier 的物理以太网接口（排除 `lo`、无线、虚拟接口与 `DEVTYPE=gadget` / `device -> gadget.*` 的 USB gadget 接口，如 `usb0`），状态栏显示“已连接有线网络”并改用有线图标；无 Wi-Fi 硬件但有有线时不再显示“此设备没有 Wi-Fi”的提示，仍可继续下一步。离线演示也会读取宿主机的有线状态（只读）。
+- Wi-Fi 列表：NetworkManager 每个 BSSID 一个 AccessPoint 对象，读取时按 SSID 去重只保留信号最强的接入点，并跳过 SSID 为空 / 纯空白的隐藏网络；`Nm::join` 不再使用扫描时缓存的 AccessPoint 路径，而是每次加入前从当前对象树按 SSID 解析，遇到 NetworkManager 的 `not in the scan list` 错误会重新扫描并重试一次。
+- 步骤条：下划线指示器与步骤列使用同一内容宽度（左右各缩进步骤条的 padding），切换动画按内容区宽度插值。
 - 更新步骤的“命令输出”框默认收起；有输出行后出现，点击标题行展开 / 收起（紧凑布局高度 ≥ `TOUCH`）。展开后是等宽字体的终端样式框，用 GPUI `list` 虚拟化显示最近 1000 行（单行 500 字符上限，ANSI / 控制字符清理），新行自动跟随到底部；服务通过 `Progress` 信号的 `output <line>` 传行。
 - 动效：步骤前进 / 后退方向滑动切换（含 Wi-Fi 步骤）、步骤条滑块弹簧跟随、Wi-Fi 列表逐行错峰进入、选中标记弹簧淡入、更新进度条弹簧推进、Wi-Fi 密码 sheet 打开 / 关闭过渡、忙碌状态图标呼吸脉冲；全部尊重 reduced motion。
 - **离线演示模式**：`denial-oobe --offline` 在进程内使用本地假服务（不连系统总线、
@@ -104,7 +108,7 @@ Schema 唯一事实来源：[`config.schema.json`](config.schema.json)。每个�
 | `steps.welcome` / `language` / `wifi` / `updates` / `account` | `true` | 是否显示该步骤；`account = false` 整份拒绝（无法在没有账号时完成） |
 | `account.shell` | `/bin/bash` | 新用户的登录 shell（绝对路径） |
 | `account.groups` | `["wheel", "video", "input", "audio"]` | 附加组；系统上不存在的组由服务过滤掉 |
-| `keyboard.show_osk` | `"auto"` | 内置 OSK 显示策略：`auto` 检测到物理键盘时不显示、`always` 总是显示、`never` 从不显示 |
+| `keyboard.show_osk` | `"auto"` | 内置 OSK 显示策略：`auto` 检测到物理键盘时不自动显示（输入框旁键盘按钮仍可手动唤起）、`always` 总是自动显示、`never` 从不显示且隐藏键盘按钮 |
 | `finish.command` | `/usr/bin/denial-session` | 完成后请 greetd 启动的会话命令（绝对路径） |
 
 非法字段值按字段回退默认值并告警；未知键保留在 `Config::unknown` 并告警；语法、
@@ -188,7 +192,7 @@ install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.conf \
 | 能力 | 需要什么 | 缺失 / 不可用时 |
 | --- | --- | --- |
 | 启动会话 | greetd（`GREETD_SOCK`）+ PAM 本地密码认证 | 最后一步无法启动会话 |
-| 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（有物理键盘时自动关闭，可用 `keyboard.show_osk` 覆盖；可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
+| 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（有物理键盘时默认不自动弹出，输入框旁键盘按钮可手动唤起，可用 `keyboard.show_osk` 覆盖；可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
 | 语言、时区 | systemd-localed（`org.freedesktop.locale1`）与 timedated（`org.freedesktop.timedate1`） | 服务返回 `unavailable`，步骤可继续 |
 | Wi-Fi | NetworkManager 或 iwd（系统总线） | 步骤显示 Wi-Fi 不可用，可继续 |
 | 更新（可选） | 网络连接（默认路由）与发行版包管理器：`pacman` / `apt-get` / `dnf` / `zypper` / `apk` / `xbps-install`（由 `denial-oobe-service` 检查网络后按 `/etc/os-release` 检测并直接调用） | 无网络时显示未连接网络、不启动包管理器，可重试或跳过；无包管理器显示不可用，可跳过；Gentoo / NixOS 等暂不支持 |
@@ -248,15 +252,16 @@ greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进�
 
 - [ ] 首次开机进入 OOBE，各步骤前进 / 后退与竖屏 / 横屏布局正常（视觉由人验收）
 - [ ] 语言、时区设置实际生效
-- [ ] Wi-Fi 扫描与连接（开放网络与加密网络）
-- [ ] Wi-Fi 步骤在插网线时显示“已连接有线网络”，无 Wi-Fi 硬件时也能看到并继续
+- [ ] Wi-Fi 扫描与连接（开放网络与加密网络）；列表没有重复 SSID 或空名网络；输入密码期间若扫描列表刷新，加入仍能成功（按 SSID 重新解析 AccessPoint，必要时重扫重试）
+- [ ] Wi-Fi 步骤在插网线时显示“已连接有线网络”，无 Wi-Fi 硬件时也能看到并继续；USB gadget（`usb0`）不显示为有线网络
 - [ ] 更新可跳过，也可执行；pacman / apk 显示计数进度，apt / dnf / zypper / xbps 显示不定进度条；命令输出框可展开 / 收起并实时显示命令与输出；没有网络时页面直接显示未连接网络、不启动包管理器且可重试 / 跳过；没有受支持的包管理器时显示不可用并可继续
 - [ ] 创建的第一个用户可登录；root 密码留空时 root 仍锁定，填写后可 `su`
 - [ ] 完成后 greetd 直接进入新用户会话；注销 / 重启后进入正常登录管理器，而不是
       再次进入 OOBE
 - [ ] 非 `greeter` 用户调用 `org.denialwm.Oobe1` 被拒绝
 - [ ] 纯触屏设备：确认点字段弹出内置 OSK、点键输入正确（Shift / 锁定 / 符号层 / Backspace / Enter）、OSK 弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、账号步骤字段自动滚到可见、列表惯性滚动正常
-- [ ] 带物理键盘的设备：确认内置 OSK 不出现，物理键盘可直接输入；用 `keyboard.show_osk = "always"` / `"never"` 验证覆盖生效
+- [ ] 带物理键盘的设备：确认内置 OSK 默认不自动出现，物理键盘可直接输入；点输入框旁键盘按钮可手动唤起 / 收起 OSK；用 `keyboard.show_osk = "always"` / `"never"` 验证覆盖生效
+- [ ] 步骤条下划线在各栏目（含左右两端）居中对齐，切换动画不偏移
 - [ ] 在语言步骤切换 English / 简体中文：确认整个界面（步骤条、标题、按钮、占位符、OSK 的 Enter、欢迎页问候）立即切换，无需重启
 
 ## 模块
@@ -277,7 +282,8 @@ greeters/oobe/
 │   ├── greetd/mod.rs        greetd IPC 客户端与状态机
 │   ├── platform/
 │   │   ├── mod.rs           系统能力 trait 与测试 fake
-│   │   ├── keyboard.rs      物理键盘检测（/sys/class/input），用于自动关闭内置 OSK
+│   │   ├── ethernet.rs      有线网络检测（/sys/class/net，排除 USB gadget）
+│   │   ├── keyboard.rs      物理键盘检测（/sys/class/input），用于决定内置 OSK 是否自动弹出
 │   │   ├── service.rs       org.denialwm.Oobe1 代理与 Accounts 实现
 │   │   └── wifi.rs          NetworkManager / iwd 的 zbus 子集
 │   └── ui/
@@ -306,8 +312,9 @@ cargo test -p denial-oobe
 ```
 
 - 单元测试覆盖配置解析与回退、步骤状态机、greetd 消息交换、服务状态词解析、
-  NetworkManager / iwd 快照解析与名称 / 密码校验、内置 OSK 的布局 / 指标 /
-  Shift / 符号层 / 可见高度，以及物理键盘检测与运行时语言切换。
+  NetworkManager / iwd 快照解析、SSID 去重与 AccessPoint 重新解析、名称 / 密码校验、
+  内置 OSK 的布局 / 指标 / Shift / 符号层 / 可见高度，以及物理键盘、USB gadget 排除
+  与运行时语言切换。
 - 未做视觉验证：界面与交互由用户在真实设备 / 测试机验收；不启动应用做截图或
   合成输入测试。
 - 登录前集成（greetd、合成器宿主、真实用户创建）只在测试机 / VM 上经用户同意后

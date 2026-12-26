@@ -140,8 +140,12 @@ pub struct Oobe {
     pub keyboard: Keyboard,
     /// The wizard's own on-screen keyboard, shown while a field has focus.
     pub osk: Osk,
-    /// Whether the wizard's on-screen keyboard is used at all: off on a
-    /// device with a physical keyboard, unless the configuration forces it.
+    /// Whether the on-screen keyboard can be shown at all; `false` only
+    /// when the configuration says `never`.
+    pub osk_available: bool,
+    /// Whether a focused field shows the on-screen keyboard automatically.
+    /// Off on a device with a physical keyboard in `auto` mode until the
+    /// user presses a field's keyboard button.
     pub osk_enabled: bool,
     /// The step's scroll view, so a field can be brought above the keyboard.
     pub step_scroll: ScrollHandle,
@@ -251,17 +255,17 @@ impl Oobe {
         };
         let osk = Osk::new(&look);
         let physical_keyboard = crate::platform::keyboard::present();
-        let osk_enabled = match config.keyboard.show_osk {
+        let (osk_available, osk_enabled) = match config.keyboard.show_osk {
             ShowOsk::Auto => {
                 if physical_keyboard {
                     log::info!(
-                        "oobe: a physical keyboard is present; the on-screen keyboard is off"
+                        "oobe: a physical keyboard is present; the on-screen keyboard stays off until a field's keyboard button is pressed"
                     );
                 }
-                !physical_keyboard
+                (true, !physical_keyboard)
             }
-            ShowOsk::Always => true,
-            ShowOsk::Never => false,
+            ShowOsk::Always => (true, true),
+            ShowOsk::Never => (false, false),
         };
         let step_scroll = ScrollHandle::new();
         let field_anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(step_scroll.clone()));
@@ -294,6 +298,7 @@ impl Oobe {
             status_top,
             keyboard,
             osk,
+            osk_available,
             osk_enabled,
             step_scroll,
             field_anchors,
@@ -386,6 +391,14 @@ impl Oobe {
             window.dismiss_virtual_keyboard();
             return;
         }
+        self.show_osk_for(field, window, cx);
+        // The wizard draws its own keyboard; keep a host's out of the way.
+        window.dismiss_virtual_keyboard();
+        cx.notify();
+    }
+
+    /// Brings the keyboard up for `field`, keeping it clear of the field.
+    fn show_osk_for(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
         let viewport = window.viewport_size();
         self.osk
             .fit(f32::from(viewport.width), f32::from(viewport.height));
@@ -396,7 +409,31 @@ impl Oobe {
         if let Some(anchor) = self.field_anchor(field) {
             anchor.scroll_to(window, cx);
         }
-        // The wizard draws its own keyboard; keep a host's out of the way.
+    }
+
+    /// Shows or hides the on-screen keyboard for `field`, from the button
+    /// beside an input. This is also how a device with a physical keyboard
+    /// can still bring the touch keyboard up when it is needed.
+    pub fn toggle_osk(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.osk_available {
+            return;
+        }
+        if self.osk.shown && self.osk.focus == Some(field) {
+            self.osk_enabled = false;
+            self.osk.focus = None;
+            self.osk.hide(&self.look, Instant::now());
+            cx.notify();
+            return;
+        }
+        self.osk_enabled = true;
+        if self.focused_field(window, cx) != Some(field) {
+            let input = self.field_entity(field).clone();
+            let handle = input.read(cx).focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+        if self.osk.focus != Some(field) || !self.osk.shown {
+            self.show_osk_for(field, window, cx);
+        }
         window.dismiss_virtual_keyboard();
         cx.notify();
     }

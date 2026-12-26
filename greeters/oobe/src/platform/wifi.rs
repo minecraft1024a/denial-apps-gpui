@@ -11,7 +11,7 @@
 //! own rules on a Denial image, as every greeter is; nothing here asks for
 //! a password, because before the first user there is no polkit agent.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -27,6 +27,11 @@ use crate::platform::{JoinFault, Network, Wireless, WirelessState};
 /// Joining, and waiting for a scan, give up after this long without an
 /// answer; both finish within about half a minute.
 pub const LIMIT: Duration = Duration::from_secs(45);
+
+/// After asking NetworkManager for a scan, how long to wait for the
+/// access point to show up in the refreshed object tree.
+const SCAN_POLL: Duration = Duration::from_millis(200);
+const SCAN_POLLS: usize = 15;
 
 const NM: &str = "org.freedesktop.NetworkManager";
 const NM_ROOT: &str = "/org/freedesktop/NetworkManager";
@@ -208,10 +213,7 @@ impl Wifi {
 
     async fn ask_scan(&self, device: &str) -> zbus::Result<()> {
         if let Some(nm) = &self.nm {
-            let options: HashMap<&str, Value> = HashMap::new();
-            return nm
-                .call(device, NM_WIRELESS, "RequestScan", &(options,))
-                .await;
+            return nm.request_scan(device).await;
         }
         if let Some(iwd) = &self.iwd {
             return iwd.call(device, IWD_STATION, "Scan", &()).await;
@@ -392,15 +394,14 @@ impl Nm {
         if !snapshot.enabled {
             return Ok(snapshot);
         }
-        snapshot.networks = objects
-            .iter()
-            .filter_map(|(path, interfaces)| {
-                access_point(path, interfaces.get(NM_ACCESS_POINT)?, &objects)
-            })
-            .collect();
-        snapshot
-            .networks
-            .sort_by_key(|network| std::cmp::Reverse(network.strength));
+        snapshot.networks = sorted_unique(
+            objects
+                .iter()
+                .filter_map(|(path, interfaces)| {
+                    access_point(path, interfaces.get(NM_ACCESS_POINT)?)
+                })
+                .collect(),
+        );
         if get::<u32>(device, "State") == Some(NM_ACTIVATED) {
             snapshot.connected = get::<OwnedObjectPath>(wireless, "ActiveAccessPoint")
                 .filter(|path| path.as_str() != "/")
@@ -418,40 +419,101 @@ impl Nm {
         network: &Network,
         password: Option<String>,
     ) -> Result<(), JoinFault> {
-        let states = self.states(device).await.map_err(failed)?;
-        let point = network.path.clone().ok_or(JoinFault::NotInRange)?;
-        let point = ObjectPath::try_from(point.as_str()).map_err(|_| JoinFault::NotInRange)?;
         let device =
             ObjectPath::try_from(device).map_err(|_| JoinFault::Other("Wi-Fi device".into()))?;
-        let options: HashMap<&str, Value> = HashMap::from([("persist", Value::from("disk"))]);
-        let added: (
-            OwnedObjectPath,
-            OwnedObjectPath,
-            HashMap<String, OwnedValue>,
-        ) = self
-            .call(
-                NM_ROOT,
-                NM,
-                "AddAndActivateConnection2",
-                &(
-                    connection_settings(network, password),
-                    device,
-                    point,
-                    options,
+        let mut retried = false;
+        loop {
+            // Resolve the access point again for every attempt: the path
+            // cached from the scan can be gone by the time the password is
+            // typed, and NetworkManager rejects an access point that is not
+            // in its current scan list.
+            let point = self
+                .resolve_access_point(device.as_str(), &network.ssid, retried)
+                .await?;
+            let point = ObjectPath::try_from(point.as_str()).map_err(|_| JoinFault::NotInRange)?;
+            let states = self.states(device.as_str()).await.map_err(failed)?;
+            let options: HashMap<&str, Value> = HashMap::from([("persist", Value::from("disk"))]);
+            let added: Result<
+                (
+                    OwnedObjectPath,
+                    OwnedObjectPath,
+                    HashMap<String, OwnedValue>,
                 ),
-            )
+                zbus::Error,
+            > = self
+                .call(
+                    NM_ROOT,
+                    NM,
+                    "AddAndActivateConnection2",
+                    &(
+                        connection_settings(network, password.clone()),
+                        device.clone(),
+                        point,
+                        options,
+                    ),
+                )
+                .await;
+            let (connection, _, _) = match added {
+                Ok(added) => added,
+                Err(error) if not_in_scan_list(&error) => {
+                    if retried {
+                        return Err(JoinFault::NotInRange);
+                    }
+                    retried = true;
+                    // The access point list moved between resolving and
+                    // activating; the next turn scans again and resolves it
+                    // once more.
+                    continue;
+                }
+                Err(error) => return Err(failed(error)),
+            };
+            let joined = nm_outcome(states, network.secured).await;
+            if joined.is_err() {
+                // A connection that did not join is deleted again, so a wrong
+                // password is never kept on disk.
+                let _: zbus::Result<()> = self
+                    .call(connection.as_str(), NM_CONNECTION, "Delete", &())
+                    .await;
+            }
+            return joined;
+        }
+    }
+
+    /// The current object path of the strongest access point for `ssid`.
+    /// With `refresh`, or when it is not in the current objects, asks for a
+    /// scan and waits briefly for the refreshed list.
+    async fn resolve_access_point(
+        &self,
+        device: &str,
+        ssid: &[u8],
+        refresh: bool,
+    ) -> Result<String, JoinFault> {
+        if !refresh && let Some(path) = self.current_access_point(ssid).await? {
+            return Ok(path);
+        }
+        self.request_scan(device).await.map_err(failed)?;
+        for poll in 0..SCAN_POLLS {
+            if let Some(path) = self.current_access_point(ssid).await? {
+                return Ok(path);
+            }
+            if poll + 1 < SCAN_POLLS {
+                async_io::Timer::after(SCAN_POLL).await;
+            }
+        }
+        Err(JoinFault::NotInRange)
+    }
+
+    async fn current_access_point(&self, ssid: &[u8]) -> Result<Option<String>, JoinFault> {
+        let objects = objects(&self.bus, NM, "/org/freedesktop")
             .await
             .map_err(failed)?;
-        let (connection, _, _) = added;
-        let joined = nm_outcome(states, network.secured).await;
-        if joined.is_err() {
-            // A connection that did not join is deleted again, so a wrong
-            // password is never kept on disk.
-            let _: zbus::Result<()> = self
-                .call(connection.as_str(), NM_CONNECTION, "Delete", &())
-                .await;
-        }
-        joined
+        Ok(find_access_point(&objects, ssid))
+    }
+
+    async fn request_scan(&self, device: &str) -> zbus::Result<()> {
+        let options: HashMap<&str, Value> = HashMap::new();
+        self.call(device, NM_WIRELESS, "RequestScan", &(options,))
+            .await
     }
 
     /// The device's state changes from now on.
@@ -467,18 +529,72 @@ impl Nm {
     }
 }
 
-/// The manager's object for each access point, as a network in range.
-fn access_point(path: &str, point: &Props, _objects: &Objects) -> Option<Network> {
+/// The manager's object for an access point, as a network in range. Hidden
+/// networks with an empty SSID are left out.
+fn access_point(path: &str, point: &Props) -> Option<Network> {
     let ssid = get::<Vec<u8>>(Some(point), "Ssid")?;
+    let name = String::from_utf8_lossy(&ssid).into_owned();
+    if !usable_name(&name) {
+        return None;
+    }
     let keys = get::<u32>(Some(point), "WpaFlags").unwrap_or(0)
         | get::<u32>(Some(point), "RsnFlags").unwrap_or(0);
     Some(Network {
-        name: String::from_utf8_lossy(&ssid).into_owned(),
+        name,
         ssid,
         secured: keys != 0,
         strength: get::<u8>(Some(point), "Strength").unwrap_or(0),
         path: Some(path.to_owned()),
     })
+}
+
+/// Whether an SSID has a visible name rather than being hidden or blank.
+fn usable_name(name: &str) -> bool {
+    !name
+        .trim_matches(|c: char| c.is_whitespace() || c.is_control())
+        .is_empty()
+}
+
+/// Networks strongest first, with one entry per SSID: NetworkManager has an
+/// access point object per BSSID, so the same network can appear several
+/// times. The strongest access point is kept.
+fn sorted_unique(mut networks: Vec<Network>) -> Vec<Network> {
+    networks.sort_by_key(|network| std::cmp::Reverse(network.strength));
+    let mut seen = HashSet::new();
+    networks
+        .into_iter()
+        .filter(|network| seen.insert(network.ssid.clone()))
+        .collect()
+}
+
+/// The strongest current access point whose SSID is `ssid`.
+fn find_access_point(objects: &Objects, ssid: &[u8]) -> Option<String> {
+    objects
+        .iter()
+        .filter_map(|(path, interfaces)| {
+            let point = interfaces.get(NM_ACCESS_POINT)?;
+            if get::<Vec<u8>>(Some(point), "Ssid").as_deref() != Some(ssid) {
+                return None;
+            }
+            Some((get::<u8>(Some(point), "Strength").unwrap_or(0), path))
+        })
+        .max_by_key(|(strength, _)| *strength)
+        .map(|(_, path)| path.clone())
+}
+
+/// Whether NetworkManager refused an access point because it was no longer
+/// in its scan list.
+fn not_in_scan_list(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::MethodError(_, detail, _) => {
+            detail.as_deref().is_some_and(scan_list_fault) || scan_list_fault(&error.to_string())
+        }
+        _ => scan_list_fault(&error.to_string()),
+    }
+}
+
+fn scan_list_fault(text: &str) -> bool {
+    text.contains("not in the scan list")
 }
 
 /// The settings of a new connection to `network`.
@@ -606,23 +722,28 @@ impl Iwd {
             .call(device_path, IWD_STATION, "GetOrderedNetworks", &())
             .await
             .unwrap_or_default();
-        snapshot.networks = ordered
-            .iter()
-            .filter_map(|(path, signal)| {
-                let props = objects.get(path.as_str())?.get(IWD_NETWORK)?;
-                let name = get::<String>(Some(props), "Name")?;
-                Some(Network {
-                    name: name.clone(),
-                    ssid: name.into_bytes(),
-                    secured: matches!(
-                        get::<String>(Some(props), "Type").as_deref(),
-                        Some("psk" | "wep" | "8021x" | "sae")
-                    ),
-                    strength: strength(*signal),
-                    path: Some(path.to_string()),
+        snapshot.networks = sorted_unique(
+            ordered
+                .iter()
+                .filter_map(|(path, signal)| {
+                    let props = objects.get(path.as_str())?.get(IWD_NETWORK)?;
+                    let name = get::<String>(Some(props), "Name")?;
+                    if !usable_name(&name) {
+                        return None;
+                    }
+                    Some(Network {
+                        name: name.clone(),
+                        ssid: name.into_bytes(),
+                        secured: matches!(
+                            get::<String>(Some(props), "Type").as_deref(),
+                            Some("psk" | "wep" | "8021x" | "sae")
+                        ),
+                        strength: strength(*signal),
+                        path: Some(path.to_string()),
+                    })
                 })
-            })
-            .collect();
+                .collect(),
+        );
         snapshot.connected = match get::<String>(station, "State").as_deref() {
             Some("connected") => snapshot
                 .networks
@@ -767,6 +888,80 @@ mod tests {
         assert_eq!(state.wired.as_deref(), Some("enp5s0"));
         assert_eq!(state.networks, snapshot.networks);
         assert!(!WirelessState::from(Snapshot::default()).available);
+    }
+
+    fn owned_bytes(value: &[u8]) -> OwnedValue {
+        OwnedValue::try_from(Value::from(value.to_vec())).unwrap()
+    }
+
+    fn access_point_props(ssid: &[u8], strength: u8) -> Props {
+        HashMap::from([
+            ("Ssid".to_owned(), owned_bytes(ssid)),
+            (
+                "Strength".to_owned(),
+                OwnedValue::try_from(Value::U8(strength)).unwrap(),
+            ),
+        ])
+    }
+
+    #[test]
+    fn duplicate_ssids_keep_the_strongest_and_hidden_networks_are_left_out() {
+        let mut weak = network(true);
+        weak.strength = 30;
+        weak.path = Some("/org/freedesktop/NetworkManager/AccessPoint/1".into());
+        let mut strong = network(true);
+        strong.strength = 80;
+        strong.path = Some("/org/freedesktop/NetworkManager/AccessPoint/2".into());
+        let home = Network {
+            name: "Home".into(),
+            ssid: b"Home".to_vec(),
+            secured: false,
+            strength: 60,
+            path: Some("/org/freedesktop/NetworkManager/AccessPoint/3".into()),
+        };
+        let networks = sorted_unique(vec![weak, home.clone(), strong.clone()]);
+        assert_eq!(networks, vec![strong, home]);
+
+        let hidden = access_point_props(b"", 90);
+        assert!(access_point("/ap/hidden", &hidden).is_none());
+        let blank = access_point_props(b"\0\0\0", 90);
+        assert!(access_point("/ap/blank", &blank).is_none());
+        let named = access_point_props(b"Cafe", 70);
+        assert_eq!(
+            access_point("/ap/cafe", &named).map(|network| network.name),
+            Some("Cafe".into())
+        );
+    }
+
+    #[test]
+    fn the_current_access_point_is_resolved_by_ssid() {
+        let objects: Objects = BTreeMap::from([
+            (
+                "/ap/old".into(),
+                HashMap::from([(NM_ACCESS_POINT.to_owned(), access_point_props(b"Cafe", 40))]),
+            ),
+            (
+                "/ap/new".into(),
+                HashMap::from([(NM_ACCESS_POINT.to_owned(), access_point_props(b"Cafe", 80))]),
+            ),
+            (
+                "/ap/home".into(),
+                HashMap::from([(NM_ACCESS_POINT.to_owned(), access_point_props(b"Home", 95))]),
+            ),
+        ]);
+        assert_eq!(
+            find_access_point(&objects, b"Cafe").as_deref(),
+            Some("/ap/new")
+        );
+        assert_eq!(find_access_point(&objects, b"Missing"), None);
+    }
+
+    #[test]
+    fn a_stale_access_point_error_is_recognised() {
+        assert!(scan_list_fault(
+            "The access point /org/freedesktop/NetworkManager/AccessPoint/74 was not in the scan list."
+        ));
+        assert!(!scan_list_fault("No secrets were provided"));
     }
 
     #[test]

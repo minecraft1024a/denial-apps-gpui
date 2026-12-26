@@ -71,7 +71,7 @@
           "type": "string",
           "enum": ["auto", "always", "never"],
           "default": "auto",
-          "description": "auto shows the on-screen keyboard unless a physical keyboard is found under /sys/class/input (if that directory cannot be read, the on-screen keyboard is shown); always shows it even with a physical keyboard; never hides it, for a device whose keyboard the detection misses."
+          "description": "auto shows the on-screen keyboard unless a physical keyboard is found under /sys/class/input (if that directory cannot be read, the on-screen keyboard is shown); a keyboard button beside every input still lets the user summon it manually when a physical keyboard is present; always shows it automatically even with a physical keyboard; never hides it and its toggle button, for a device whose keyboard the detection misses."
         }
       },
       "additionalProperties": false
