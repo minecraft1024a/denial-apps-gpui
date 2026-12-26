@@ -51,6 +51,9 @@ codegen-units = 1
 - 共享依赖（`gpui`、`gpui_platform`、`denial-look`、`denial-look-gpui`、`serde`、
   `serde_json`、`zbus`、`toml_edit` 等）统一放 `[workspace.dependencies]`，固定
   `rev` 或精确版本，子 crate 用 `workspace = true` 引用。
+- `denial-look-gpui` 对 `gpui` 使用仓库外相对路径，根 `Cargo.toml` 必须加
+  `[patch."https://github.com/denialwm/denial-apps.git"]` 将 `gpui` 指向同一个
+  `denialwm/gpui` commit（见 [`reuse.md`](reuse.md) 1.4）。
 - 发布 profile 与 `denial-apps` 保持一致（`lto = "thin"`、`strip = true`、
   `codegen-units = 1`）。
 

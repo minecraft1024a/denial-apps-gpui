@@ -68,10 +68,12 @@ Denial 处于公开测试阶段，配置与开发接口在 1.0 前可能变化�
   `gpui_platform`（feature `wayland`）；用
   `git = "https://github.com/denialwm/denial-apps.git", rev = "<commit>"` 固定
   `denial-look`、`denial-look-gpui` 等共享库。
+- `denial-look-gpui` 内部对 `gpui` 使用仓库外的相对路径；根 `Cargo.toml` 必须加
+  `[patch."https://github.com/denialwm/denial-apps.git"]` 把 `gpui` 指向同一个
+  `denialwm/gpui` commit，否则解析失败。详见 [`reuse.md`](reuse.md) 1.4。
 - 本地开发用 `.cargo/config.toml` 的 `[patch]`（或 `--config`）临时指向
-  `~/src/gpui`、`~/src/denial-apps`；不提交绝对路径。
-- `denial-look-gpui` 内部对 `gpui` 使用相对路径依赖；用 git 依赖时确认只解析出
-  一份 GPUI（必要时根 `[patch]` 统一来源），避免类型不兼容。
+  `~/src/gpui`、`~/src/denial-apps`；不提交绝对路径。`denial-apps` 的 path checkout
+  需要同级 `~/src/phonewave`（见 [`development.md`](development.md) 第 2 节）。
 
 ## 5. 与 Denial 自身的开发约定
 

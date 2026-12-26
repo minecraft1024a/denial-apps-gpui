@@ -29,18 +29,28 @@ git -C ~/src/denial-apps checkout 1a91d9e3749c487d2a04b1e8fa43e889bb9f244f
 
 git clone https://github.com/denialwm/gpui.git ~/src/gpui
 git -C ~/src/gpui checkout 559328586ce062d375fa6e79be13d8a8468b5ac4
+
+# denial-apps 的根 workspace 里 camera / clock-service 引用同级 phonewave；
+# 用本机 path checkout 时需要它，否则 cargo 加载 workspace 会失败。
+git clone https://github.com/denialwm/phonewave.git ~/src/phonewave
 ```
 
 - 提交的根 `Cargo.toml` 用 `git = "...", rev = "<commit>"` 固定 `gpui`、
   `gpui_platform`、`denial-look`、`denial-look-gpui` 等依赖，保证 clone 后可复现
-  构建。
-- 本地开发需要改上游或离线构建时，用 `.cargo/config.toml` 的 `[patch]`（或命令行
-  `--config`）临时指向 `~/src/gpui`、`~/src/denial-apps`；不要把绝对路径提交进
-  `Cargo.toml`，提交前恢复为固定 rev。
+  构建。`denial-look-gpui` 对 `gpui` 使用仓库外的相对路径，所以根 `Cargo.toml`
+  还必须加：
+
+  ```toml
+  [patch."https://github.com/denialwm/denial-apps.git"]
+  gpui = { git = "https://github.com/denialwm/gpui.git", rev = "559328586ce062d375fa6e79be13d8a8468b5ac4" }
+  ```
+
+  否则 Cargo 会报 `no matching package named gpui`。本地开发需要改上游或离线构建时，
+  用 `.cargo/config.toml` 的 `[patch]`（或命令行 `--config`）临时指向 `~/src/gpui`、
+  `~/src/denial-apps`；不要把绝对路径提交进 `Cargo.toml`，提交前恢复为固定 rev。
 - `denial-look-gpui` 的 `gpui` 依赖在其 `Cargo.toml` 中是相对路径
-  `../../../gpui/crates/gpui`（相对 `denial-apps/libraries`）；用 git 依赖引入时
-  需确认其路径依赖能正确解析，必要时在根 `[patch]` 统一指向同一 GPUI 源，避免
-  同时出现两份 GPUI。
+  `../../../gpui/crates/gpui`（相对 `denial-apps/libraries`）；无论 git 还是 path
+  方式，都必须保证只解析出一份 GPUI。
 
 ## 3. 日常命令（第一个组件落地后生效）
 

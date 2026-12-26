@@ -55,6 +55,16 @@ Denial、`denialwm/denial-apps`、`denialwm/gpui`。
 
 - 根 `Cargo.toml` 用 `git = "...", rev = "<commit>"` 固定 `gpui`、`gpui_platform`、
   `denial-look`、`denial-look-gpui`（以及后续按需引入的共享库）。
+- `denial-look-gpui` 的 `Cargo.toml` 对 `gpui` 使用仓库外的相对路径
+  （`../../../gpui/crates/gpui`），直接作为 git 依赖会报 `no matching package named
+  gpui`；根 `Cargo.toml` 必须同时加：
+
+  ```toml
+  [patch."https://github.com/denialwm/denial-apps.git"]
+  gpui = { git = "https://github.com/denialwm/gpui.git", rev = "<gpui-commit>" }
+  ```
+
+  这样 `denial-look-gpui` 与 `gpui_platform` 解析到同一个 GPUI fork commit。
 - 本地开发可临时用 `[patch]` 指向本机 checkout（`~/src/gpui`、`~/src/denial-apps`），
   不提交绝对路径；提交前恢复为固定 rev。
 - 需要修改共享库时优先向上游提 PR；临时 fork / vendor 必须写 ADR 并记录差异。
