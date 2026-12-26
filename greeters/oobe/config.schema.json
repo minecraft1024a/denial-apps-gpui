@@ -63,6 +63,19 @@
       },
       "additionalProperties": false
     },
+    "keyboard": {
+      "type": "object",
+      "description": "How the wizard's built-in on-screen keyboard behaves. It is used only while a text field has focus; a physical keyboard still types into the fields either way.",
+      "properties": {
+        "show_osk": {
+          "type": "string",
+          "enum": ["auto", "always", "never"],
+          "default": "auto",
+          "description": "auto shows the on-screen keyboard unless a physical keyboard is found under /sys/class/input (if that directory cannot be read, the on-screen keyboard is shown); always shows it even with a physical keyboard; never hides it, for a device whose keyboard the detection misses."
+        }
+      },
+      "additionalProperties": false
+    },
     "finish": {
       "type": "object",
       "description": "What happens after the last step.",

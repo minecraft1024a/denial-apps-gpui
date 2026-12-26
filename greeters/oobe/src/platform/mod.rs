@@ -17,6 +17,7 @@
 
 use std::path::Path;
 
+pub mod keyboard;
 pub mod offline;
 pub mod service;
 pub mod wifi;

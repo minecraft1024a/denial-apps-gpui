@@ -22,7 +22,13 @@ Denial Welcome 仍会按自己的标记运行。
   请求软键盘（字段聚焦时调用 `window.dismiss_virtual_keyboard()` 压住宿主 OSK）。
   这是对 AGENTS.md“禁止实现 / 内嵌 / 打包屏幕键盘”的**例外**，见
   [`docs/decisions/0008-oobe-builtin-osk.md`](../../docs/decisions/0008-oobe-builtin-osk.md)；
-  其他组件仍遵守原规则。**已知限制**：没有中文 / 日文等输入法（登录前没有
+  其他组件仍遵守原规则。**带物理键盘的设备默认不显示内置 OSK**：启动时读取
+  `/sys/class/input/input*/capabilities/key`，发现同时带字母 / 空格 / 退格 / 回车键
+  的实体键盘（排除 `virtual` / `uinput` 等虚拟设备）就关闭内置 OSK，物理键盘照常
+  输入；管理员可用配置 `keyboard.show_osk = "auto" | "always" | "never"` 覆盖。
+  语言步骤切换语言会**立即**更新界面文案、步骤条、占位符与欢迎页问候，不需要重启
+  （内置 OSK 文案、`Enter` 等也跟随切换）。
+  **已知限制**：没有中文 / 日文等输入法（登录前没有
   fcitx5 与候选栏），显示名只能用 ASCII 输入；输入框仍用
   `denial_look_gpui::input` 共享输入框（Wayland `text-input-v3`），物理键盘与宿主
   键盘同样可用。内置 OSK 只做了单元测试与离线演示，尚未在真实触屏设备上验证。
@@ -94,6 +100,7 @@ Schema 唯一事实来源：[`config.schema.json`](config.schema.json)。每个�
 | `steps.welcome` / `language` / `wifi` / `updates` / `account` | `true` | 是否显示该步骤；`account = false` 整份拒绝（无法在没有账号时完成） |
 | `account.shell` | `/bin/bash` | 新用户的登录 shell（绝对路径） |
 | `account.groups` | `["wheel", "video", "input", "audio"]` | 附加组；系统上不存在的组由服务过滤掉 |
+| `keyboard.show_osk` | `"auto"` | 内置 OSK 显示策略：`auto` 检测到物理键盘时不显示、`always` 总是显示、`never` 从不显示 |
 | `finish.command` | `/usr/bin/denial-session` | 完成后请 greetd 启动的会话命令（绝对路径） |
 
 非法字段值按字段回退默认值并告警；未知键保留在 `Config::unknown` 并告警；语法、
@@ -174,7 +181,7 @@ install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.conf \
 | 能力 | 需要什么 | 缺失 / 不可用时 |
 | --- | --- | --- |
 | 启动会话 | greetd（`GREETD_SOCK`）+ PAM 本地密码认证 | 最后一步无法启动会话 |
-| 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
+| 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（有物理键盘时自动关闭，可用 `keyboard.show_osk` 覆盖；可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
 | 语言、时区 | systemd-localed（`org.freedesktop.locale1`）与 timedated（`org.freedesktop.timedate1`） | 服务返回 `unavailable`，步骤可继续 |
 | Wi-Fi | NetworkManager 或 iwd（系统总线） | 步骤显示 Wi-Fi 不可用，可继续 |
 | 更新（可选） | Denial 的 `org.denialwm.Packages1` | 显示不可用，可跳过 |
@@ -241,6 +248,8 @@ greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进�
       再次进入 OOBE
 - [ ] 非 `greeter` 用户调用 `org.denialwm.Oobe1` 被拒绝
 - [ ] 纯触屏设备：确认点字段弹出内置 OSK、点键输入正确（Shift / 锁定 / 符号层 / Backspace / Enter）、OSK 弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、账号步骤字段自动滚到可见、列表惯性滚动正常
+- [ ] 带物理键盘的设备：确认内置 OSK 不出现，物理键盘可直接输入；用 `keyboard.show_osk = "always"` / `"never"` 验证覆盖生效
+- [ ] 在语言步骤切换 English / 简体中文：确认整个界面（步骤条、标题、按钮、占位符、OSK 的 Enter、欢迎页问候）立即切换，无需重启
 
 ## 模块
 
@@ -260,6 +269,7 @@ greeters/oobe/
 │   ├── greetd/mod.rs        greetd IPC 客户端与状态机
 │   ├── platform/
 │   │   ├── mod.rs           系统能力 trait 与测试 fake
+│   │   ├── keyboard.rs      物理键盘检测（/sys/class/input），用于自动关闭内置 OSK
 │   │   ├── service.rs       org.denialwm.Oobe1 代理与 Accounts 实现
 │   │   └── wifi.rs          NetworkManager / iwd 的 zbus 子集
 │   └── ui/
@@ -288,8 +298,8 @@ cargo test -p denial-oobe
 ```
 
 - 单元测试覆盖配置解析与回退、步骤状态机、greetd 消息交换、服务状态词解析、
-  NetworkManager / iwd 快照解析与名称 / 密码校验，以及内置 OSK 的布局、指标、
-  Shift / 符号层与可见高度。
+  NetworkManager / iwd 快照解析与名称 / 密码校验、内置 OSK 的布局 / 指标 /
+  Shift / 符号层 / 可见高度，以及物理键盘检测与运行时语言切换。
 - 未做视觉验证：界面与交互由用户在真实设备 / 测试机验收；不启动应用做截图或
   合成输入测试。
 - 登录前集成（greetd、合成器宿主、真实用户创建）只在测试机 / VM 上经用户同意后

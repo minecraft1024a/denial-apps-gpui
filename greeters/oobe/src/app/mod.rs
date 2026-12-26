@@ -30,9 +30,10 @@ use gpui_platform::application;
 use crate::app::flow::{Change, Event, Flow, Step, Updates, Which};
 use crate::app::greeting::Greeting;
 use crate::app::osk::{Field, Key, KeyAction, Osk};
-use crate::config::Config;
+use crate::config::{Config, ShowOsk};
 use crate::platform::{Accounts, Created, Greeter, Network, Wireless};
 use crate::ui::view::render;
+use crate::ui::words;
 
 actions!(oobe, [Back]);
 
@@ -133,6 +134,9 @@ pub struct Oobe {
     pub keyboard: Keyboard,
     /// The wizard's own on-screen keyboard, shown while a field has focus.
     pub osk: Osk,
+    /// Whether the wizard's on-screen keyboard is used at all: off on a
+    /// device with a physical keyboard, unless the configuration forces it.
+    pub osk_enabled: bool,
     /// The step's scroll view, so a field can be brought above the keyboard.
     pub step_scroll: ScrollHandle,
     /// Where each account field sits in the step's scroll view.
@@ -150,7 +154,11 @@ impl Focusable for Oobe {
 
 /// Runs the wizard until its window closes or the session starts.
 pub fn run(config: Config, services: Services) {
-    denial_look::words::register_chinese(crate::ui::words::CHINESE);
+    // The wizard translates its own words so the language step changes them
+    // at once; Denial's global words stay English so shared widgets pass
+    // the placeholders the wizard hands them through untouched.
+    denial_look::words::load();
+    words::set_language(denial_look::words::language());
     application()
         .with_assets(denial_look_gpui::Assets)
         .run(move |cx: &mut App| {
@@ -168,7 +176,7 @@ pub fn run(config: Config, services: Services) {
                     window_bounds: Some(WindowBounds::Fullscreen(bounds)),
                     window_background: WindowBackgroundAppearance::Opaque,
                     titlebar: Some(TitlebarOptions {
-                        title: Some(denial_look_gpui::say("Welcome")),
+                        title: Some(words::say("Welcome")),
                         ..Default::default()
                     }),
                     app_id: Some("org.denialwm.Oobe".into()),
@@ -198,14 +206,22 @@ impl Oobe {
         cx: &mut Context<Self>,
     ) -> Self {
         let look = Look::load();
-        let flow = Flow::new(|step| step_allowed(&config, step));
-        let username = cx.new(|cx| TextInput::new("Username", &look, 1, cx));
-        let real_name = cx.new(|cx| TextInput::new("Your name", &look, 1, cx));
-        let password = cx.new(|cx| secret("Password", &look, cx));
-        let again = cx.new(|cx| secret("Repeat the password", &look, cx));
-        let root_password = cx.new(|cx| secret("Root password", &look, cx));
-        let root_again = cx.new(|cx| secret("Repeat root password", &look, cx));
-        let wifi_password = cx.new(|cx| secret("Password", &look, cx));
+        let language = denial_look::words::language();
+        words::set_language(language);
+        let mut flow = Flow::new(|step| step_allowed(&config, step));
+        if let Some(offered) = flow::LANGUAGES
+            .iter()
+            .find(|offered| words::language_of_locale(offered.locale) == language)
+        {
+            flow.language.language = *offered;
+        }
+        let username = cx.new(|cx| TextInput::new(words::say("Username"), &look, 1, cx));
+        let real_name = cx.new(|cx| TextInput::new(words::say("Your name"), &look, 1, cx));
+        let password = cx.new(|cx| secret(words::say("Password"), &look, cx));
+        let again = cx.new(|cx| secret(words::say("Repeat the password"), &look, cx));
+        let root_password = cx.new(|cx| secret(words::say("Root password"), &look, cx));
+        let root_again = cx.new(|cx| secret(words::say("Repeat root password"), &look, cx));
+        let wifi_password = cx.new(|cx| secret(words::say("Password"), &look, cx));
         let launch = Launch::start(&look, 4);
         let now = Instant::now();
         let step_indicator = Indicator::new(flow.at, &look);
@@ -224,6 +240,19 @@ impl Oobe {
             motion: look.tween(0),
         };
         let osk = Osk::new(&look);
+        let physical_keyboard = crate::platform::keyboard::present();
+        let osk_enabled = match config.keyboard.show_osk {
+            ShowOsk::Auto => {
+                if physical_keyboard {
+                    log::info!(
+                        "oobe: a physical keyboard is present; the on-screen keyboard is off"
+                    );
+                }
+                !physical_keyboard
+            }
+            ShowOsk::Always => true,
+            ShowOsk::Never => false,
+        };
         let step_scroll = ScrollHandle::new();
         let field_anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(step_scroll.clone()));
         let view = Self {
@@ -249,10 +278,11 @@ impl Oobe {
             update_progress,
             started: now,
             created_at: None,
-            greeting: Greeting::start(now),
+            greeting: Greeting::start(now, language),
             status_top,
             keyboard,
             osk,
+            osk_enabled,
             step_scroll,
             field_anchors,
             _subscriptions: subscriptions,
@@ -338,6 +368,12 @@ impl Oobe {
 
     /// A field took focus: bring up the on-screen keyboard for it.
     fn field_focused(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.osk_enabled {
+            self.osk.focus = None;
+            // The wizard draws its own keyboard; keep a host's out of the way.
+            window.dismiss_virtual_keyboard();
+            return;
+        }
         let viewport = window.viewport_size();
         self.osk
             .fit(f32::from(viewport.width), f32::from(viewport.height));
@@ -749,6 +785,36 @@ impl Oobe {
         self.start_updates(cx);
     }
 
+    /// Chooses the language the wizard shows, and sends it to the system.
+    pub fn select_language(&mut self, language: flow::Language, cx: &mut Context<Self>) {
+        let change = self.flow.choose_language(language);
+        let shown = words::language_of_locale(language.locale);
+        if shown != words::language() {
+            words::set_language(shown);
+            self.greeting.set_language(shown);
+            self.set_placeholders(cx);
+            cx.notify();
+        }
+        self.settled(change, cx);
+        self.apply_language(cx);
+    }
+
+    /// Updates the fields' placeholders after the language changed.
+    fn set_placeholders(&self, cx: &mut Context<Self>) {
+        let set = |input: &Entity<TextInput>, placeholder: &'static str, cx: &mut Context<Self>| {
+            input.update(cx, |input, cx| {
+                input.set_placeholder(words::say(placeholder), cx);
+            });
+        };
+        set(&self.username, "Username", cx);
+        set(&self.real_name, "Your name", cx);
+        set(&self.password, "Password", cx);
+        set(&self.again, "Repeat the password", cx);
+        set(&self.root_password, "Root password", cx);
+        set(&self.root_again, "Repeat root password", cx);
+        set(&self.wifi_password, "Password", cx);
+    }
+
     /// Sends the language and the time zone as chosen.
     pub fn apply_language(&mut self, cx: &mut Context<Self>) {
         let locale = self.flow.language.language.locale.to_owned();
@@ -786,7 +852,11 @@ impl Oobe {
     }
 }
 
-fn secret(placeholder: &str, look: &Look, cx: &mut Context<TextInput>) -> TextInput {
+fn secret(
+    placeholder: impl Into<gpui::SharedString>,
+    look: &Look,
+    cx: &mut Context<TextInput>,
+) -> TextInput {
     let mut input = TextInput::new(placeholder, look, 1, cx);
     input.set_secret(true, cx);
     input

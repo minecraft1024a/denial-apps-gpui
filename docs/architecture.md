@@ -152,7 +152,11 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
 - 与 Denial Welcome 并存、不重叠（ADR-0003）；登录前合成器宿主仍待 ADR-0001。
 - 内置 GPUI 软键盘（ADR-0008）：字段聚焦时从窗口底部滑入，覆盖 ASCII / 数字 / 符号
   与 Shift / Backspace / Enter / 符号层，没有中文 IME；不依赖宿主提供 OSK，并把
-  内置 OSK 高度接入键盘避让。这是“禁止内嵌 OSK”规则在 OOBE 的例外。
+  内置 OSK 高度接入键盘避让。启动时读取 `/sys/class/input`，检测到物理键盘时默认
+  不显示（配置 `keyboard.show_osk` 可覆盖为 `auto` / `always` / `never`）。这是
+  “禁止内嵌 OSK”规则在 OOBE 的例外。
+- 界面语言：语言步骤切换 English / 简体中文时立即更新全部文案、步骤条、输入框
+  占位符、内置 OSK 的 `Enter` 与欢迎页问候，无需重启。
 
 ## 5. 界面与材料
 

@@ -44,9 +44,9 @@ const RISE: f32 = 12.0;
 
 const TAU: f32 = std::f32::consts::TAU;
 
-/// The greeting the middle shows: the current system language's.
-pub fn center_greeting() -> &'static str {
-    match denial_look::words::language() {
+/// The greeting the middle shows: the language the wizard is in.
+pub fn center_greeting(language: Language) -> &'static str {
+    match language {
         Language::Chinese => "你好",
         Language::English => "Hello",
     }
@@ -72,21 +72,30 @@ pub struct Satellite {
     pub opacity: f32,
 }
 
-/// When the welcome greeting began.
+/// When the welcome greeting began, and the language it greets in.
 #[derive(Clone, Copy, Debug)]
 pub struct Greeting {
     started: Instant,
+    language: Language,
 }
 
 impl Greeting {
-    pub fn start(now: Instant) -> Self {
-        Self { started: now }
+    pub fn start(now: Instant, language: Language) -> Self {
+        Self {
+            started: now,
+            language,
+        }
+    }
+
+    /// Follows a language chosen in the language step.
+    pub fn set_language(&mut self, language: Language) {
+        self.language = language;
     }
 
     /// The greeting in the middle at `now`: always the current system
     /// language's, rising and fading into place once at the start.
     pub fn frame(&self, now: Instant, look: &Look) -> Frame {
-        let text = center_greeting();
+        let text = center_greeting(self.language);
         if look.reduced_motion() {
             return Frame {
                 text,
@@ -124,7 +133,7 @@ impl Greeting {
         // Each cycle shifts every slot by 4 among the 13 other languages:
         // within a cycle the slots show distinct languages, and on the next
         // cycle every slot has jumped to a different one.
-        let center = center_greeting();
+        let center = center_greeting(self.language);
         let offset = GREETINGS
             .iter()
             .position(|text| *text == center)
@@ -184,9 +193,9 @@ mod tests {
     fn reduced_motion_keeps_only_the_middle_greeting() {
         let mut look = Look::load();
         look.duration_scale = 0.0;
-        let greeting = Greeting::start(Instant::now());
+        let greeting = Greeting::start(Instant::now(), Language::English);
         let frame = greeting.frame(Instant::now(), &look);
-        assert_eq!(frame.text, center_greeting());
+        assert_eq!(frame.text, center_greeting(Language::English));
         assert_eq!(frame.opacity, 1.0);
         assert_eq!(frame.dy, 0.0);
         assert!(greeting.satellite(0, Instant::now(), &look).is_none());
@@ -198,8 +207,8 @@ mod tests {
         let mut look = Look::load();
         look.duration_scale = 1.0;
         let start = Instant::now();
-        let greeting = Greeting::start(start);
-        let center = center_greeting();
+        let greeting = Greeting::start(start, Language::English);
+        let center = center_greeting(Language::English);
         for ms in [0, 100, 250, 600, 3_000, 12_345] {
             let frame = greeting.frame(start + Duration::from_millis(ms), &look);
             assert_eq!(frame.text, center);
@@ -218,8 +227,8 @@ mod tests {
         let mut look = Look::load();
         look.duration_scale = 1.0;
         let start = Instant::now();
-        let greeting = Greeting::start(start);
-        let center = center_greeting();
+        let greeting = Greeting::start(start, Language::English);
+        let center = center_greeting(Language::English);
         let mut previous: Option<Satellite> = None;
         let mut saw_outward = false;
         let mut saw_teleport = false;

@@ -62,6 +62,35 @@ impl Default for Account {
     }
 }
 
+/// Whether the wizard shows its built-in on-screen keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShowOsk {
+    /// Show it unless the device has a physical keyboard.
+    #[default]
+    Auto,
+    /// Always show it, even when a physical keyboard is present.
+    Always,
+    /// Never show it.
+    Never,
+}
+
+impl ShowOsk {
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "auto" => Some(ShowOsk::Auto),
+            "always" => Some(ShowOsk::Always),
+            "never" => Some(ShowOsk::Never),
+            _ => None,
+        }
+    }
+}
+
+/// How the on-screen keyboard behaves.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keyboard {
+    pub show_osk: ShowOsk,
+}
+
 /// What happens after the last step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Finish {
@@ -94,6 +123,7 @@ pub struct Config {
     pub schema_version: u32,
     pub steps: Steps,
     pub account: Account,
+    pub keyboard: Keyboard,
     pub finish: Finish,
     /// Keys this version does not know, kept with their dotted path so a
     /// later version can read them and the administrator can see the typo.
@@ -106,6 +136,7 @@ impl Default for Config {
             schema_version: SCHEMA_VERSION,
             steps: Steps::default(),
             account: Account::default(),
+            keyboard: Keyboard::default(),
             finish: Finish::default(),
             unknown: toml::Table::new(),
         }
@@ -259,6 +290,7 @@ pub fn parse(text: &str) -> Result<(Config, Vec<Warning>), Error> {
             "schema_version" => {}
             "steps" => parse_steps(value, &mut config.steps, &mut warnings, &mut unknown),
             "account" => parse_account(value, &mut config.account, &mut warnings, &mut unknown),
+            "keyboard" => parse_keyboard(value, &mut config.keyboard, &mut warnings, &mut unknown),
             "finish" => parse_finish(value, &mut config.finish, &mut warnings, &mut unknown),
             other => keep_unknown(&mut unknown, other, value, &mut warnings),
         }
@@ -339,6 +371,29 @@ fn parse_account(
                 }),
             },
             other => keep_unknown(unknown, &format!("account.{other}"), value, warnings),
+        }
+    }
+}
+
+fn parse_keyboard(
+    value: &toml::Value,
+    keyboard: &mut Keyboard,
+    warnings: &mut Vec<Warning>,
+    unknown: &mut toml::Table,
+) {
+    let Some(table) = section(value, "keyboard", warnings) else {
+        return;
+    };
+    for (key, value) in table {
+        match key.as_str() {
+            "show_osk" => match value.as_str().and_then(ShowOsk::parse) {
+                Some(show_osk) => keyboard.show_osk = show_osk,
+                None => warnings.push(Warning {
+                    path: "keyboard.show_osk".into(),
+                    message: "not auto, always or never; using the default".into(),
+                }),
+            },
+            other => keep_unknown(unknown, &format!("keyboard.{other}"), value, warnings),
         }
     }
 }
@@ -497,6 +552,25 @@ mod tests {
         let (config, _) = parse_ok("schema_version = 1\n[account]\ngroups = [\"\", \"\"]\n");
         assert_eq!(config.account.groups, Account::default().groups);
         assert!(warnings.iter().any(|w| w.path == "account.groups"));
+    }
+
+    #[test]
+    fn keyboard_show_osk_accepts_the_three_modes() {
+        for (text, expected) in [
+            ("auto", ShowOsk::Auto),
+            ("always", ShowOsk::Always),
+            ("never", ShowOsk::Never),
+        ] {
+            let (config, warnings) = parse_ok(&format!(
+                "schema_version = 1\n[keyboard]\nshow_osk = \"{text}\"\n"
+            ));
+            assert_eq!(config.keyboard.show_osk, expected);
+            assert!(warnings.is_empty());
+        }
+        let (config, warnings) =
+            parse_ok("schema_version = 1\n[keyboard]\nshow_osk = \"sometimes\"\n");
+        assert_eq!(config.keyboard.show_osk, ShowOsk::Auto);
+        assert!(warnings.iter().any(|w| w.path == "keyboard.show_osk"));
     }
 
     #[test]

@@ -1,6 +1,77 @@
 //! denial-oobe's words in Simplified Chinese, by their English
 //! (`denial_look::words`). Names of things stay as they are: Wi-Fi,
 //! NetworkManager, iwd.
+//!
+//! The wizard keeps its own language so choosing one in the language step
+//! changes the words at once. `denial_look::words` is set from Denial's
+//! settings (or the system locale) once at start and has no setter; the
+//! wizard therefore does not register its table there and translates
+//! through [`say`] itself. Shared widgets such as `TextInput` then pass
+//! their placeholder through untouched, and the wizard sets the
+//! translated placeholder when the language changes.
+
+use std::collections::HashMap;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use denial_look::words::Language;
+use gpui::SharedString;
+
+static LANGUAGE: AtomicU8 = AtomicU8::new(0);
+static TABLE: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
+
+/// The language the wizard is showing right now.
+pub fn language() -> Language {
+    match LANGUAGE.load(Ordering::Relaxed) {
+        1 => Language::Chinese,
+        _ => Language::English,
+    }
+}
+
+/// Switches the wizard's words; the view redraws on the next frame.
+pub fn set_language(language: Language) {
+    LANGUAGE.store(
+        match language {
+            Language::English => 0,
+            Language::Chinese => 1,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+/// The language a `LANG` value asks for, as the wizard offers them.
+pub fn language_of_locale(locale: &str) -> Language {
+    if locale.starts_with("zh") {
+        Language::Chinese
+    } else {
+        Language::English
+    }
+}
+
+/// `text` in the wizard's current language; a string with no translation
+/// stays as it is (a network name, a service's own message).
+pub fn say(text: impl Into<SharedString>) -> SharedString {
+    let text = text.into();
+    if language() == Language::English {
+        return text;
+    }
+    if let Some(translated) = TABLE
+        .get_or_init(|| CHINESE.iter().copied().collect())
+        .get(text.as_ref())
+    {
+        return (*translated).into();
+    }
+    // A fault such as "The language could not be set: ..." keeps its
+    // detail after the translated prefix.
+    for (english, translated) in CHINESE {
+        if english.ends_with(':')
+            && let Some(rest) = text.strip_prefix(english)
+        {
+            return format!("{translated}{rest}").into();
+        }
+    }
+    text
+}
 
 pub static CHINESE: &[(&str, &str)] = &[
     // Steps, as the strip names them.
@@ -19,7 +90,6 @@ pub static CHINESE: &[(&str, &str)] = &[
     // The wizard's on-screen keyboard.
     ("Enter", "回车"),
     // Welcome.
-    ("Welcome", "欢迎"),
     (
         "Let's set up your device: the language and time zone, Wi-Fi, the latest updates, and \
          your account. It takes a few minutes.",
@@ -32,10 +102,25 @@ pub static CHINESE: &[(&str, &str)] = &[
          both later in Settings.",
         "系统及其应用显示的语言，以及时钟的时区。之后可以在设置中更改。",
     ),
-    ("Language", "语言"),
     ("Time zone", "时区"),
     ("English", "English"),
     ("简体中文", "简体中文"),
+    // Time zones, as the step's list names them.
+    ("UTC", "UTC"),
+    ("London", "伦敦"),
+    ("Berlin, Paris, Rome", "柏林、巴黎、罗马"),
+    ("Moscow", "莫斯科"),
+    ("Dubai", "迪拜"),
+    ("Kolkata", "加尔各答"),
+    ("Singapore", "新加坡"),
+    ("Shanghai, Beijing", "上海、北京"),
+    ("Tokyo, Seoul", "东京、首尔"),
+    ("Sydney", "悉尼"),
+    ("New York, Toronto", "纽约、多伦多"),
+    ("Chicago, Mexico City", "芝加哥、墨西哥城"),
+    ("Denver, Phoenix", "丹佛、凤凰城"),
+    ("Los Angeles, Vancouver", "洛杉矶、温哥华"),
+    ("São Paulo, Buenos Aires", "圣保罗、布宜诺斯艾利斯"),
     // Wi-Fi.
     ("Connect to Wi-Fi", "连接 Wi-Fi"),
     (
@@ -50,7 +135,6 @@ pub static CHINESE: &[(&str, &str)] = &[
     ("No networks found", "未找到网络"),
     ("Connected", "已连接"),
     ("Connecting…", "正在连接…"),
-    ("Password", "密码"),
     ("Join", "加入"),
     ("Cancel", "取消"),
     ("The password was wrong", "密码错误"),
@@ -64,7 +148,6 @@ pub static CHINESE: &[(&str, &str)] = &[
     ("Secured", "已加密"),
     ("Open", "开放"),
     // Updates.
-    ("Updates", "更新"),
     (
         "Bring the installed packages up to date before you start. This can take a while on a \
          fresh device.",
@@ -93,7 +176,6 @@ pub static CHINESE: &[(&str, &str)] = &[
     ),
     ("Username", "用户名"),
     ("Your name", "您的姓名"),
-    ("Password", "密码"),
     ("Repeat the password", "再次输入密码"),
     ("Root account", "root 账号"),
     ("Optional", "可选"),
@@ -139,6 +221,14 @@ pub static CHINESE: &[(&str, &str)] = &[
     ("That username is taken", "该用户名已被使用"),
     ("Account created", "账号已创建"),
     ("The OOBE service is not installed", "未安装 OOBE 服务"),
+    (
+        "The name is too long (128 characters at most)",
+        "姓名太长（最多 128 个字符）",
+    ),
+    (
+        "The name cannot contain control characters",
+        "姓名不能包含控制字符",
+    ),
     // Finishing.
     ("Starting…", "正在启动…"),
     (
@@ -153,4 +243,39 @@ pub static CHINESE: &[(&str, &str)] = &[
         "The configured session is not an absolute path",
         "配置的会话命令不是绝对路径",
     ),
+    // Keyboard.
+    ("Keyboard", "键盘"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_english_word_is_unique_and_keeps_its_placeholders() {
+        assert_eq!(denial_look::words::faults(CHINESE), Vec::<String>::new());
+    }
+
+    #[test]
+    fn switching_language_changes_say_at_once() {
+        // This test owns the module's language while it runs; no other
+        // test reads it.
+        set_language(Language::English);
+        assert_eq!(say("Next").as_ref(), "Next");
+        assert_eq!(say("Next").to_string(), "Next");
+        set_language(Language::Chinese);
+        assert_eq!(say("Next").to_string(), "下一步");
+        assert_eq!(say("Guest Wi-Fi").to_string(), "Guest Wi-Fi");
+        assert_eq!(
+            say("The language could not be set: nope").to_string(),
+            "无法设置语言： nope"
+        );
+        set_language(Language::English);
+    }
+
+    #[test]
+    fn locale_names_its_language() {
+        assert_eq!(language_of_locale("zh_CN.UTF-8"), Language::Chinese);
+        assert_eq!(language_of_locale("en_US.UTF-8"), Language::English);
+    }
+}

@@ -16,7 +16,7 @@ use denial_look_gpui::input::TextInput;
 use denial_look_gpui::motion::sprung;
 use denial_look_gpui::{
     Icon, Item, Segment, backing, chip, color, control_fill, control_radius, icon, island,
-    island_list, keep_count, modal_island, modal_layer, modal_sheet, say, solid,
+    island_list, keep_count, modal_island, modal_layer, modal_sheet, solid,
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, MouseButton, SharedString,
@@ -28,6 +28,7 @@ use crate::app::greeting::SATELLITES;
 use crate::app::osk::{self, Control, Field, Key, OskMetrics, Shift};
 use crate::app::{Back, Oobe};
 use crate::platform::Network;
+use crate::ui::words::say;
 
 /// The widest a step's column gets, as in Welcome.
 const COLUMN: f32 = 760.0;
@@ -642,11 +643,7 @@ fn language_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<Any
                 ends: (ix == 0, ix + 1 == languages.len()),
             },
             cx,
-            move |view, _, cx| {
-                let change = view.flow.choose_language(*language);
-                view.settled(change, cx);
-                view.apply_language(cx);
-            },
+            move |view, _, cx| view.select_language(*language, cx),
         ));
     }
     parts.push(language_island.into_any_element());
