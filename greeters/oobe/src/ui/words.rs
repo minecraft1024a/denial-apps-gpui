@@ -131,13 +131,14 @@ pub static CHINESE: &[(&str, &str)] = &[
     ("Denver, Phoenix", "丹佛、凤凰城"),
     ("Los Angeles, Vancouver", "洛杉矶、温哥华"),
     ("São Paulo, Buenos Aires", "圣保罗、布宜诺斯艾利斯"),
-    // Wi-Fi.
-    ("Connect to Wi-Fi", "连接 Wi-Fi"),
+    // Wi-Fi and wired network.
+    ("Connect to a network", "连接网络"),
     (
-        "Join a network to bring the device up to date now. You can also go on and connect \
-         later.",
-        "连接网络以立即更新设备。您也可以先跳过，稍后再连接。",
+        "Use a wired connection or join Wi-Fi to bring the device up to date now. You can \
+         also go on and connect later.",
+        "使用有线连接或加入 Wi-Fi 以立即更新设备。您也可以先跳过，稍后再连接。",
     ),
+    ("Connected via wired network", "已连接有线网络"),
     ("Wi-Fi is turned off", "Wi-Fi 已关闭"),
     ("Turn on", "打开"),
     ("Scanning…", "正在扫描…"),

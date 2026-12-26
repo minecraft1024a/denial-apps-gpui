@@ -771,7 +771,7 @@ impl Oobe {
 
     /// Starts the update the user asked for and follows its reports.
     pub fn start_updates(&mut self, cx: &mut Context<Self>) {
-        if self.flow.updates != Updates::Idle {
+        if !matches!(self.flow.updates, Updates::Idle | Updates::Offline) {
             return;
         }
         self.flow.updates = Updates::Checking;
@@ -805,9 +805,13 @@ impl Oobe {
         cx.notify();
     }
 
-    /// Tries the update again after it failed or found no network.
+    /// Tries the update again after it failed or found no network. Also
+    /// called from the update step's pre-check when it is still `Idle`.
     pub fn retry_updates(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.flow.updates, Updates::Failed(_) | Updates::Offline) {
+        if !matches!(
+            self.flow.updates,
+            Updates::Idle | Updates::Failed(_) | Updates::Offline
+        ) {
             return;
         }
         self.flow.updates = Updates::Idle;

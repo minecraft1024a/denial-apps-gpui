@@ -93,6 +93,7 @@ impl OfflineWireless {
                 available: true,
                 scanning: false,
                 connected: None,
+                wired: crate::platform::ethernet::wired(),
                 networks: vec![
                     network("Guest Wi-Fi", false, 88),
                     network("Home Wi-Fi", true, 74),

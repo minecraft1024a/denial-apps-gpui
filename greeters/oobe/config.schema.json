@@ -28,7 +28,7 @@
         "wifi": {
           "type": "boolean",
           "default": true,
-          "description": "Connect to a Wi-Fi network through NetworkManager or iwd."
+          "description": "Connect to a network: show a connected wired Ethernet link (read from /sys/class/net) and join Wi-Fi through NetworkManager or iwd."
         },
         "updates": {
           "type": "boolean",

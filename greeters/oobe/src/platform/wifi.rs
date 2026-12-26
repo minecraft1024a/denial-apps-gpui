@@ -85,6 +85,8 @@ pub struct Snapshot {
     pub enabled: bool,
     /// The network joined, by name.
     pub connected: Option<String>,
+    /// A connected wired interface's name.
+    pub wired: Option<String>,
     /// In range, strongest first.
     pub networks: Vec<Network>,
 }
@@ -95,6 +97,7 @@ impl From<Snapshot> for WirelessState {
             available: !snapshot.device.is_empty(),
             scanning: false,
             connected: snapshot.connected,
+            wired: snapshot.wired,
             networks: snapshot.networks,
         }
     }
@@ -144,11 +147,15 @@ impl Wifi {
     }
 
     async fn read(&self) -> zbus::Result<Snapshot> {
-        match (&self.nm, &self.iwd) {
-            (Some(nm), _) => nm.read().await,
-            (None, Some(iwd)) => iwd.read().await,
-            _ => Ok(Snapshot::default()),
+        let mut snapshot = match (&self.nm, &self.iwd) {
+            (Some(nm), _) => nm.read().await?,
+            (None, Some(iwd)) => iwd.read().await?,
+            _ => Snapshot::default(),
+        };
+        if snapshot.wired.is_none() {
+            snapshot.wired = crate::platform::ethernet::wired();
         }
+        Ok(snapshot)
     }
 
     /// A future that finishes when the manager says the scan is done, set
@@ -751,11 +758,13 @@ mod tests {
             device: "/dev".into(),
             enabled: true,
             connected: Some("Cafe".into()),
+            wired: Some("enp5s0".into()),
             networks: vec![network(true)],
         };
         let state = WirelessState::from(snapshot.clone());
         assert!(state.available);
         assert_eq!(state.connected.as_deref(), Some("Cafe"));
+        assert_eq!(state.wired.as_deref(), Some("enp5s0"));
         assert_eq!(state.networks, snapshot.networks);
         assert!(!WirelessState::from(Snapshot::default()).available);
     }

@@ -17,6 +17,7 @@
 
 use std::path::Path;
 
+pub mod ethernet;
 pub mod keyboard;
 pub mod offline;
 pub mod service;
@@ -142,6 +143,8 @@ pub struct WirelessState {
     pub scanning: bool,
     /// The network joined, by name, when there is one.
     pub connected: Option<String>,
+    /// A connected wired interface's name, when there is one.
+    pub wired: Option<String>,
     /// Strongest first.
     pub networks: Vec<Network>,
 }
@@ -177,11 +180,21 @@ pub struct NoWireless;
 
 impl Wireless for NoWireless {
     fn state(&self) -> futures_lite::future::Boxed<WirelessState> {
-        Box::pin(async { WirelessState::default() })
+        Box::pin(async {
+            WirelessState {
+                wired: ethernet::wired(),
+                ..Default::default()
+            }
+        })
     }
 
     fn scan(&self) -> futures_lite::future::Boxed<Result<WirelessState, String>> {
-        Box::pin(async { Ok(WirelessState::default()) })
+        Box::pin(async {
+            Ok(WirelessState {
+                wired: ethernet::wired(),
+                ..Default::default()
+            })
+        })
     }
 
     fn join(

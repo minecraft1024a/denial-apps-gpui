@@ -417,6 +417,12 @@ impl Flow {
         self.at + 1 >= self.steps.len()
     }
 
+    /// Whether the wizard knows of a network connection: a joined Wi-Fi
+    /// network or a connected wired interface.
+    pub fn online(&self) -> bool {
+        self.wifi.state.connected.is_some() || self.wifi.state.wired.is_some()
+    }
+
     /// Whether nothing in progress holds the wizard: a scan, a join or a
     /// package check can be waited on, but Next waits for it too.
     pub fn ready(&self) -> bool {
@@ -833,6 +839,17 @@ mod tests {
             flow.apply(Event::Scanned(Err("no radio".into()))),
             Change::Nothing
         );
+    }
+
+    #[test]
+    fn online_means_a_joined_wifi_network_or_a_wired_link() {
+        let mut flow = all();
+        assert!(!flow.online());
+        flow.wifi.state.wired = Some("enp5s0".into());
+        assert!(flow.online());
+        flow.wifi.state.wired = None;
+        flow.wifi.state.connected = Some("Cafe".into());
+        assert!(flow.online());
     }
 
     #[test]

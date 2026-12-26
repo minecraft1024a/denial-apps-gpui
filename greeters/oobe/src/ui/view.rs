@@ -689,24 +689,91 @@ fn language_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<Any
 }
 
 /// The Wi-Fi step: the intro and the status above a virtual list of
-/// networks, which fills what is left of the window.
+/// networks, which fills what is left of the window. A connected wired
+/// interface is shown in the status too, even without Wi-Fi hardware.
 fn wifi_body(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
     let look = &view.look;
     let now = view.now;
     let (dx, dy) = view.step_enter.offset(now);
     let op = view.step_enter.opacity(now);
+    let wifi = &view.flow.wifi;
+    let wired = wifi.state.wired.is_some();
+    let available = wifi.state.available;
+    let busy = wifi.state.scanning || wifi.joining.is_some();
+    let status: SharedString = if let Some(name) = &wifi.state.connected {
+        format!("{} {name}", say("Connected")).into()
+    } else if wired && wifi.joining.is_none() {
+        say("Connected via wired network")
+    } else if wifi.joining.is_some() {
+        say("Connecting…")
+    } else if wifi.state.scanning {
+        say("Scanning…")
+    } else if available && wifi.state.networks.is_empty() {
+        say("No networks found")
+    } else {
+        "".into()
+    };
+    let pulse = if busy && !look.reduced_motion() {
+        let seconds = now.saturating_duration_since(view.started).as_secs_f32();
+        0.55 + 0.45 * (seconds * 6.0).sin().abs()
+    } else {
+        1.0
+    };
+    let head = island(look)
+        .px(px(ROW_PAD))
+        .py(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(div().opacity(pulse).child(icon(
+            if wired && wifi.state.connected.is_none() {
+                Icon::Network
+            } else {
+                Icon::Wifi
+            },
+            px(ICON),
+            solid(look.accent_text),
+        )))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(15.))
+                .child(status),
+        )
+        .when(available, |head| {
+            head.child(
+                button(
+                    look,
+                    layout,
+                    "wifi-scan",
+                    "Scan again",
+                    false,
+                    wifi.joining.is_none(),
+                    cx,
+                    |view, _, cx| view.scan(cx),
+                )
+                .flex_none(),
+            )
+        });
     let mut head_parts: Vec<AnyElement> = vec![
         intro(
-            "Connect to Wi-Fi",
-            "Join a network to bring the device up to date now. You can also go on and connect \
-             later.",
+            "Connect to a network",
+            "Use a wired connection or join Wi-Fi to bring the device up to date now. You can \
+             also go on and connect later.",
             look,
             layout,
         )
         .into_any_element(),
     ];
-    if !view.flow.wifi.state.available {
-        head_parts.push(notice(look, "Wi-Fi is not available on this device").into_any_element());
+    if !available {
+        if wired {
+            head_parts.push(head.into_any_element());
+        } else {
+            head_parts
+                .push(notice(look, "Wi-Fi is not available on this device").into_any_element());
+        }
         return div()
             .flex_1()
             .min_h_0()
@@ -731,57 +798,6 @@ fn wifi_body(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
                 ),
             );
     }
-    let wifi = &view.flow.wifi;
-    let busy = wifi.state.scanning || wifi.joining.is_some();
-    let status: SharedString = if let Some(name) = &wifi.state.connected {
-        format!("{} {name}", say("Connected")).into()
-    } else if wifi.joining.is_some() {
-        say("Connecting…")
-    } else if wifi.state.scanning {
-        say("Scanning…")
-    } else if wifi.state.networks.is_empty() {
-        say("No networks found")
-    } else {
-        "".into()
-    };
-    let pulse = if busy && !look.reduced_motion() {
-        let seconds = now.saturating_duration_since(view.started).as_secs_f32();
-        0.55 + 0.45 * (seconds * 6.0).sin().abs()
-    } else {
-        1.0
-    };
-    let head = island(look)
-        .px(px(ROW_PAD))
-        .py(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .child(
-            div()
-                .opacity(pulse)
-                .child(icon(Icon::Wifi, px(ICON), solid(look.accent_text))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(15.))
-                .child(status),
-        )
-        .child(
-            button(
-                look,
-                layout,
-                "wifi-scan",
-                "Scan again",
-                false,
-                wifi.joining.is_none(),
-                cx,
-                |view, _, cx| view.scan(cx),
-            )
-            .flex_none(),
-        );
     head_parts.push(head.into_any_element());
     if let Some(fault) = &wifi.fault {
         head_parts.push(notice(look, fault.clone()).into_any_element());
@@ -900,7 +916,16 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
         let card = progress_card(view, *done, *total);
         return updates_page(view, layout, card, None, cx);
     }
-    let (line, fault): (&'static str, Option<String>) = match &view.flow.updates {
+    // Without a known network connection the step shows the offline state
+    // before the user asks: no package manager is started for a download
+    // that cannot happen. The service checks the route again when asked.
+    let online = view.flow.online();
+    let state = match (&view.flow.updates, online) {
+        (Updates::Idle, false) | (Updates::Offline, false) => Updates::Offline,
+        (Updates::Offline, true) => Updates::Idle,
+        (state, _) => state.clone(),
+    };
+    let (line, fault): (&'static str, Option<String>) = match &state {
         Updates::Idle => ("Update the system now, or skip and do it later.", None),
         Updates::Checking => ("Checking…", None),
         Updates::Progress { .. } => unreachable!("progress returned above"),
@@ -916,7 +941,7 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
         ),
         Updates::Failed(why) => ("The update failed", Some(why.clone())),
     };
-    let action = match &view.flow.updates {
+    let action = match &state {
         Updates::Idle => Some(button(
             look,
             layout,
