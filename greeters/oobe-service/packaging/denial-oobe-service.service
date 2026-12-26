@@ -1,0 +1,14 @@
+[Unit]
+Description=Denial OOBE system service (org.denialwm.Oobe1)
+Documentation=https://github.com/denialwm/denial-apps-gpui
+After=dbus.service
+
+[Service]
+Type=dbus
+BusName=org.denialwm.Oobe1
+ExecStart=/usr/bin/denial-oobe-service
+Restart=on-failure
+
+# The service creates the first user and changes the system locale and time
+# zone; it needs root for useradd / chpasswd and the systemd D-Bus calls.
+User=root

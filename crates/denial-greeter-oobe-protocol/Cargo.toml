@@ -1,0 +1,14 @@
+[package]
+name = "denial-greeter-oobe-protocol"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "The contract between denial-oobe and denial-oobe-service: interface names, status words and input rules."
+
+[lib]
+name = "denial_greeter_oobe_protocol"
+path = "src/lib.rs"
+
+[dependencies]

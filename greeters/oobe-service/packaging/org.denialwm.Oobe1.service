@@ -1,0 +1,5 @@
+[D-BUS Service]
+Name=org.denialwm.Oobe1
+Exec=/usr/bin/denial-oobe-service
+User=root
+SystemdService=denial-oobe-service.service

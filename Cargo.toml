@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = ["apps/*", "greeters/*", "crates/*"]
+exclude = []
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/denialwm/denial-apps-gpui"
+publish = false
+
+[workspace.dependencies]
+
+# Denial's GPUI fork and shared libraries, pinned to the baseline in
+# docs/compatibility.md. Do not float to a branch.
+gpui = { git = "https://github.com/denialwm/gpui.git", rev = "559328586ce062d375fa6e79be13d8a8468b5ac4" }
+gpui_platform = { git = "https://github.com/denialwm/gpui.git", rev = "559328586ce062d375fa6e79be13d8a8468b5ac4", features = ["wayland"] }
+denial-look = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91d9e3749c487d2a04b1e8fa43e889bb9f244f" }
+denial-look-gpui = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91d9e3749c487d2a04b1e8fa43e889bb9f244f" }
+denial-packages = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91d9e3749c487d2a04b1e8fa43e889bb9f244f" }
+denial-greeter-oobe-protocol = { path = "crates/denial-greeter-oobe-protocol" }
+
+# Third-party crates shared by more than one member; versions are the ones
+# Denial's own apps build against (denial-apps apps/settings/Cargo.toml).
+async-channel = "2.5"
+async-io = "2.6"
+futures-lite = "2.6"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.9"
+zbus = "5.19"
+log = "0.4"
+libc = "0.2"
+
+# denial-look-gpui names gpui by a path relative to its own checkout
+# (../../../gpui/crates/gpui), which no git dependency can resolve. Point that
+# one name at the same fork commit, so every crate shares one GPUI.
+[patch."https://github.com/denialwm/denial-apps.git"]
+gpui = { git = "https://github.com/denialwm/gpui.git", rev = "559328586ce062d375fa6e79be13d8a8468b5ac4" }
+
+[profile.release]
+lto = "thin"
+strip = true
+codegen-units = 1

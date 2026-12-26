@@ -186,6 +186,8 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | 主题与 UI | `denial-look` + `denial-look-gpui` | 无用户设置时用默认调色板 / 系统级 Denial 默认值；同样的 Islands 材料与控件 |
 | 文本输入 | `denial_look_gpui::input` | 走 GPUI fork 的 text-input-v3 / IME |
 | 合成器宿主与软键盘 | **上游未提供登录前方案** | 必须由 ADR-0001 决定（候选：受控 kiosk 合成器、复用 Denial 登录形态、复用已有 OSK 实现）；不得直接新写一套键盘 |
+| OOBE 特权操作 | 本仓库 `greeters/oobe-service/`（`org.denialwm.Oobe1`） | 只接受 `greeter` 用户；创建首个用户、locale / timezone、转发 `org.denialwm.Packages1` 更新；状态词与校验来自 `crates/denial-greeter-oobe-protocol`（ADR-0003） |
+| 包更新 | `denial-packages` 共享库（`Packages1Proxy`、`Plan`） | 仅由 OOBE 系统服务使用；不重写 `org.denialwm.Packages1` 代理或计划类型 |
 
 ## 12. 什么不属于本仓库
 
@@ -211,4 +213,14 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 
 | 依赖 | 位置 | 版本 / commit | 用途 | 许可 |
 | --- | --- | --- | --- | --- |
-| （暂无，待第一个组件建立 workspace 后登记） | | | | |
+| `zbus` | workspace（`greeters/oobe`、`greeters/oobe-service`） | `5.19` | 系统总线客户端 / 服务（OOBE 服务、Wi-Fi、systemd locale / timezone）；`denial-packages` 已使用同一版本 | MIT |
+| `toml` | workspace（`greeters/oobe`） | `0.9` | 解析管理员维护的系统配置 `config.toml` | MIT OR Apache-2.0 |
+| `futures-lite` | workspace（两个组件） | `2.6` | 异步 future / stream 组合 | Apache-2.0 OR MIT |
+| `async-channel` | workspace（两个组件） | `2.5` | 后台任务与 UI 之间的事件通道 | Apache-2.0 OR MIT |
+| `async-io` | workspace（`greeters/oobe`） | `2.6` | 异步 I/O（复用 `denial-look` 同一版本） | Apache-2.0 OR MIT |
+| `serde` / `serde_json` | workspace（`greeters/oobe`） | `1` | greetd IPC 的 JSON 消息与 Wi-Fi 配置序列化 | MIT OR Apache-2.0 |
+| `log` | workspace（两个组件） | `0.4` | stderr 日志，不记录凭据 | MIT OR Apache-2.0 |
+| `libc` | workspace（`greeters/oobe-service`） | `0.2` | 启动时 `geteuid()` 检查 root | MIT OR Apache-2.0 |
+
+共享 crate `crates/denial-greeter-oobe-protocol` 为仓库内部代码（无第三方依赖），定义
+`org.denialwm.Oobe1` 的接口名、状态词与输入校验，OOBE 与服务共用。

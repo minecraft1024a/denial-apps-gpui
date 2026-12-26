@@ -17,8 +17,8 @@
 ├── rust-toolchain.toml        # Rust 1.98.0 + clippy + rustfmt
 ├── Cargo.toml                 # 根 workspace（第一个组件落地时建立）
 ├── Cargo.lock
-├── apps/                      # 会话内组件：OOBE、控制面板、其他应用
-├── greeters/                  # 登录前组件：登录管理器（greetd greeter）
+├── apps/                      # 会话内组件：控制面板、其他应用
+├── greeters/                  # 登录前组件：OOBE、登录管理器（greetd greeter）与配套系统服务
 ├── crates/                    # 共享 Rust crate：denial-app-*、denial-greeter-*
 ├── docs/                      # 仓库级文档与 ADR
 └── tools/                     # 仓库级脚本

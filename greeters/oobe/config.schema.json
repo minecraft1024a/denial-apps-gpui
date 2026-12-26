@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://denialwm.github.io/denial-apps-gpui/denial-oobe/config.schema.json",
+  "title": "Denial OOBE system configuration",
+  "description": "denial-oobe reads one system-level config.toml, under $XDG_CONFIG_DIRS/denial-oobe/ (normally /etc/denial-oobe/config.toml), maintained by the administrator. It never reads a user's configuration: before first start there is no user. Unknown keys are kept and reported, never dropped.",
+  "type": "object",
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "The schema this file is written for. Required, explicit, so a migration can be chosen before anything is read."
+    },
+    "steps": {
+      "type": "object",
+      "description": "Which steps the wizard shows, in order. An administrator can take a step out for a device that has none of what it needs (a phone with no Wi-Fi radio, an image with no package service).",
+      "properties": {
+        "welcome": {
+          "type": "boolean",
+          "default": true,
+          "description": "The first screen: the greeting and the Start button."
+        },
+        "language": {
+          "type": "boolean",
+          "default": true,
+          "description": "Language and time zone, set through org.freedesktop.locale1 and org.freedesktop.timedate1 by the OOBE system service."
+        },
+        "wifi": {
+          "type": "boolean",
+          "default": true,
+          "description": "Connect to a Wi-Fi network through NetworkManager or iwd."
+        },
+        "updates": {
+          "type": "boolean",
+          "default": true,
+          "description": "Bring the installed packages up to date through org.denialwm.Packages1, by way of the OOBE system service. Skipped, not failed, where that service is not installed."
+        },
+        "account": {
+          "type": "boolean",
+          "default": true,
+          "description": "Create the first local user; the OOBE system service does it as root. The wizard cannot finish without this step."
+        }
+      },
+      "additionalProperties": false
+    },
+    "account": {
+      "type": "object",
+      "description": "How the account step creates the first user.",
+      "properties": {
+        "shell": {
+          "type": "string",
+          "default": "/bin/bash",
+          "minLength": 1,
+          "description": "The login shell given to the user; the administrator's image may set another, such as /usr/bin/fish."
+        },
+        "groups": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1 },
+          "default": ["wheel", "video", "input", "audio"],
+          "uniqueItems": true,
+          "description": "Supplementary groups the first user joins. Only groups that exist on the system are added; the rest are reported and skipped."
+        }
+      },
+      "additionalProperties": false
+    },
+    "finish": {
+      "type": "object",
+      "description": "What happens after the last step.",
+      "properties": {
+        "command": {
+          "type": "string",
+          "default": "/usr/bin/denial-session",
+          "minLength": 1,
+          "description": "The session denial-oobe asks greetd to start for the new user, as the greeter's command line, not a shell one. It must be one of the Denial sessions the image ships."
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "x-defaults-note": "Every leaf has a default, so an empty config.toml with only schema_version = 1 is valid. Values that fail their constraints fall back to their default with a warning; the file is never rewritten."
+}

@@ -31,8 +31,10 @@ Wayland 能力：触摸 / fling / 取消修正、`Window::activate_window_with_t
 视觉、输入、insets 与性能模型；不需要额外打包 Flutter 引擎，也没有跨语言 bridge。
 Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
 
-> 状态：初始仓库，目前只有约定与文档，尚无组件代码。第一个组件落地时会建立根
-> Cargo workspace、共享 crate 与 `tools/` 脚本。
+> 状态：已建立根 Cargo workspace，并落地第一个组件——OOBE 首次启动向导
+> （`greeters/oobe/`，二进制 `denial-oobe`）、其 root 系统服务
+> （`greeters/oobe-service/`，`org.denialwm.Oobe1`）与共享协议 crate
+> （`crates/denial-greeter-oobe-protocol/`）。尚未做视觉验证；`tools/` 脚本待补。
 
 ## 文档
 

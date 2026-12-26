@@ -8,8 +8,8 @@
 
 | 类别 | 位置 | 运行环境 | 典型组件 |
 | --- | --- | --- | --- |
-| 会话组件 | `apps/<name>/` | 已登录用户的 Denial 会话内，作为普通 Wayland 客户端 | OOBE、控制面板、其他应用 |
-| 登录前组件 | `greeters/<name>/` | 登录前，由 greetd 以 `greeter` 用户启动 | 登录管理器 / greeter |
+| 会话组件 | `apps/<name>/` | 已登录用户的 Denial 会话内，作为普通 Wayland 客户端 | 控制面板、其他应用 |
+| 登录前组件 | `greeters/<name>/` | 登录前，由 greetd 以 `greeter` 用户启动 | OOBE 首次启动向导（及配套系统服务）、登录管理器 / greeter |
 
 两类共用同一套目录解剖、配置、主题与 UI 规则；greeter 额外有认证、会话启动和
 安全边界要求。
@@ -130,6 +130,26 @@
   不保存认证结果；窗口不截屏、不录制；环境变量最小化；禁止 core dump 含凭据
   （或尽快清零 + 关闭相关转储，具体在 ADR-0002 明确）。
 
+### 4.1 OOBE（首次启动向导）
+
+OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe/`（`denial-oobe`）：
+
+- 五步：欢迎、语言与时区、Wi-Fi、更新、账号；状态机在 `flow.rs`（纯逻辑、可单测），
+  GPUI 视图在 `app.rs` / `view.rs`，`render()` 不做 I/O。
+- 以 `greeter` 用户运行，通过 `GREETD_SOCK` 与 greetd 交换 JSON；账号创建后
+  `create_session` → 回答一次 PAM `secret`（用刚设置的密码）→ `start_session`。
+- 特权操作交给随包安装的 root 系统服务 **`org.denialwm.Oobe1`**
+  （`greeters/oobe-service/`，`denial-oobe-service`）：服务只接受 `greeter` 用户
+  （服务内 uid 校验 + 系统总线策略），接口为 `CreateUser` / `SetLocale` /
+  `SetTimezone` / `UpdatePackages` 与 `Progress` 信号，状态词与输入校验在共享 crate
+  `crates/denial-greeter-oobe-protocol/`。密码只在内存与 D-Bus 消息中，服务经
+  `chpasswd` 的 stdin 写入，不进入 argv / 日志。
+- Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`）；更新经服务
+  转发给 `org.denialwm.Packages1`（`refresh` / `plan("upgrade")` / `apply`），该服务
+  不存在时更新步骤跳过而不是失败。
+- 与 Denial Welcome 并存、不重叠（ADR-0003）；登录前合成器宿主与软键盘方案仍待
+  ADR-0001。
+
 ## 5. 界面与材料
 
 遵循 Denial 的 `docs/MOBILE_APP_MATERIALS.md`、`docs/GLASS_UI_DESIGN_SKILL.md` 与
@@ -224,7 +244,9 @@
 - 所有外部输入（文件、URL、D-Bus、控制协议响应、greetd 消息）按不可信数据校验；
   有大小、路径、编码上限。
 - 不拼接 shell 字符串；进程调用用参数数组。
-- 不以 root 运行；特权操作走 polkit / portal / logind。
+- 不以 root 运行；特权操作走 polkit / portal / logind。唯一例外是 OOBE 的专用
+  root 系统服务 `denial-oobe-service`（ADR-0003）：最小接口、只接受 `greeter`
+  用户、输入边界校验、凭据不落盘不日志。
 - 不保存凭据（greeter 认证输入除外，见第 4 节）；不把密码写进日志 / 配置 / 崩溃
   报告。
 - `.desktop` 的 `Exec=` 只指向安装的二进制，不经过 shell。

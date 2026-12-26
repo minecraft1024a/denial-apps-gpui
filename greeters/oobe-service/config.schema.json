@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://denialwm.github.io/denial-apps-gpui/denial-oobe-service/config.schema.json",
+  "title": "Denial OOBE system service configuration",
+  "description": "denial-oobe-service has no configurable behaviour: the wizard sends the shell and groups with the account request, the update comes from org.denialwm.Packages1, and the service's authorization is fixed to the greeter user. This schema exists so the component has a versioned contract like every other one; the service reads no config.toml.",
+  "type": "object",
+  "required": ["schema_version"],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "The schema version. Bumped if the service ever gains a configuration file."
+    }
+  },
+  "additionalProperties": false
+}

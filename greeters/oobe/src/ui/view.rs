@@ -1,0 +1,1377 @@
+//! How the wizard looks: Denial's Islands materials through
+//! `denial-look-gpui`, laid out as Denial Welcome is — a strip of numbered
+//! steps at the top, a column of islands under it, and Previous / Next at
+//! the bottom. Every colour, radius and duration comes from the `Look`;
+//! the only numbers of its own are layout widths, the ones Welcome uses.
+//!
+//! The Wi-Fi networks are an `island_list`, so a place with a hundred
+//! networks in range scrolls as smoothly as one with five.
+
+use denial_look::mobile::{CONTENT_EDGE, GESTURE_INSET, ISLAND_GAP, TOUCH};
+use denial_look::motion::DIM_ALPHA;
+use denial_look::{
+    CONTROL_FILL, INSET, Look, PRESSED_FILL, ease_out_cubic, lerp_rgb, nested_radius,
+};
+use denial_look_gpui::input::TextInput;
+use denial_look_gpui::motion::sprung;
+use denial_look_gpui::{
+    Icon, Item, Segment, backing, chip, color, control_fill, control_radius, icon, island,
+    island_list, keep_count, modal_island, modal_layer, say, solid,
+};
+use gpui::{
+    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative,
+};
+
+use crate::app::flow::{Step, Updates};
+use crate::app::greeting::SATELLITES;
+use crate::app::{Back, Oobe};
+use crate::platform::Network;
+
+/// The widest a step's column gets, as in Welcome.
+const COLUMN: f32 = 760.0;
+/// A command at the bottom is this wide at most.
+const COMMAND: f32 = 240.0;
+/// An icon in a row's tile.
+const ICON: f32 = 22.0;
+/// A row's padding from its island's edge.
+const ROW_PAD: f32 = 16.0;
+/// Between a row's icon tile and its text.
+const ROW_GAP: f32 = 14.0;
+/// A setting's icon tile.
+const TILE: f32 = 33.0;
+
+/// How the window is laid out at its current size: on a phone (or a tall
+/// window) the mobile edges and gesture inset apply and the strip and
+/// commands compact; on the desktop the Welcome-like layout stays.
+#[derive(Clone, Copy)]
+struct Layout {
+    compact: bool,
+    inset: f32,
+    bottom: f32,
+    column: f32,
+}
+
+impl Layout {
+    fn of(window: &Window) -> Self {
+        let viewport = window.viewport_size();
+        let width = f32::from(viewport.width);
+        let height = f32::from(viewport.height);
+        let compact = width < 600.0 || height > width;
+        let inset = if compact { CONTENT_EDGE } else { INSET };
+        let bottom = if compact {
+            GESTURE_INSET.max(inset)
+        } else {
+            inset
+        };
+        let column = (width - 2.0 * inset).clamp(0.0, COLUMN);
+        Self {
+            compact,
+            inset,
+            bottom,
+            column,
+        }
+    }
+}
+
+/// Draw the window: the step strip, the step's body, the commands, and the
+/// password sheet over them when it is up.
+pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyElement {
+    let now = view.now;
+    let step = view.flow.step();
+    let (dx, dy) = view.step_enter.offset(now);
+    let op = view.step_enter.opacity(now);
+    let launch = view.launch;
+    let layout = Layout::of(window);
+
+    let body: AnyElement = match step {
+        Step::Wifi => wifi_body(view, layout, cx).into_any_element(),
+        Step::Welcome => welcome_body(view, layout).into_any_element(),
+        _ => {
+            let parts: Vec<AnyElement> = match step {
+                Step::Language => language_step(view, layout, cx),
+                Step::Updates => vec![updates_step(view, layout, cx).into_any_element()],
+                Step::Account => account_step(view, layout, cx),
+                Step::Welcome | Step::Wifi => unreachable!("this step has its own body"),
+            };
+            let page = div()
+                .w_full()
+                .max_w(px(layout.column))
+                .mx_auto()
+                .relative()
+                .left(px(dx))
+                .top(px(dy))
+                .opacity(op)
+                .flex()
+                .flex_col()
+                .gap(px(ISLAND_GAP))
+                .children(parts.into_iter().enumerate().map(|(ix, part)| {
+                    let (item_op, item_dy) = launch.item(ix, now);
+                    div()
+                        .relative()
+                        .top(px(item_dy))
+                        .opacity(item_op)
+                        .child(part)
+                }));
+            div()
+                .flex_1()
+                .min_h_0()
+                .px(px(layout.inset))
+                .py(px(ISLAND_GAP))
+                .cull_offscreen()
+                .replay_scroll(|_, _, _| false)
+                .id("step-scroll")
+                .overflow_y_scroll()
+                .child(page)
+                .into_any_element()
+        }
+    };
+
+    let root = div()
+        .size_full()
+        .relative()
+        .flex()
+        .flex_col()
+        .key_context("Oobe")
+        .track_focus(&view.focus)
+        .bg(backing(&view.look))
+        .text_color(solid(view.look.palette.foreground))
+        .on_action(cx.listener(|view, _: &Back, window, cx| view.back(window, cx)))
+        .child(
+            div()
+                .flex_none()
+                .px(px(layout.inset))
+                .pt(px(view.status_top + layout.inset))
+                .opacity(launch.group(now))
+                .child(steps_strip(view, layout)),
+        )
+        .child(body)
+        .child(
+            div()
+                .flex_none()
+                .px(px(layout.inset))
+                .pb(px(layout.bottom))
+                .opacity(launch.item(3, now).0)
+                .child(commands(view, layout, cx)),
+        );
+
+    if let Some(network) = view.sheet.shown().cloned() {
+        let progress = view.sheet.progress(now);
+        let sheet_dy = (1.0 - progress) * 18.0;
+        root.child(
+            modal_layer(DIM_ALPHA)
+                .flex()
+                .items_center()
+                .justify_center()
+                .id("sheet-dim")
+                .opacity(progress)
+                .on_mouse_down(
+                    gpui::MouseButton::Left,
+                    cx.listener(|view, _, _, cx| {
+                        cx.stop_propagation();
+                        view.dismiss_sheet(cx);
+                    }),
+                )
+                .child(
+                    div()
+                        .relative()
+                        .top(px(sheet_dy))
+                        .flex()
+                        .child(sheet(view, network, layout, cx)),
+                ),
+        )
+        .into_any_element()
+    } else {
+        root.into_any_element()
+    }
+}
+
+/// The strip of steps: each a numbered circle over its name, the one shown
+/// in the accent, the ones done marked, as Welcome's strip.
+fn steps_strip(view: &Oobe, layout: Layout) -> Div {
+    let look = &view.look;
+    let accent = look.accent;
+    let on_accent = look.on_accent;
+    let accent_text = look.accent_text;
+    let fg = look.palette.foreground;
+    let sec = look.palette.secondary;
+    let fill = control_fill(look);
+    let current = view.flow.at;
+    let pad = if layout.compact { 8.0 } else { ROW_PAD };
+    let py = if layout.compact { 10.0 } else { 12.0 };
+    let circle = if layout.compact { 26.0 } else { 30.0 };
+    let gap = if layout.compact { 4.0 } else { 6.0 };
+    let label = if layout.compact { 11.0 } else { 13.0 };
+    let count = view.flow.steps().len().max(1);
+    let pos = view.step_indicator.value().clamp(0.0, (count - 1) as f32);
+    let strip = view.flow.steps().iter().enumerate().fold(
+        island(look).relative().px(px(pad)).py(px(py)).flex(),
+        |strip, (ix, step)| {
+            let active = ix == current;
+            let done = ix < current;
+            let circle_el = div()
+                .size(px(circle))
+                .rounded_full()
+                .bg(if active { solid(accent) } else { fill })
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(if layout.compact { 12. } else { 14. }))
+                .font_weight(FontWeight::SEMIBOLD);
+            let circle_el = if done && !active {
+                circle_el.child(icon(
+                    Icon::Read,
+                    px(if layout.compact { 14. } else { 16. }),
+                    solid(accent_text),
+                ))
+            } else {
+                circle_el
+                    .text_color(solid(if active { on_accent } else { sec }))
+                    .child((ix + 1).to_string())
+            };
+            strip.child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap(px(gap))
+                    .child(circle_el)
+                    .child(
+                        div()
+                            .max_w_full()
+                            .truncate()
+                            .text_size(px(label))
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(solid(if active { fg } else { sec }))
+                            .child(say(step.name())),
+                    ),
+            )
+        },
+    );
+    strip.child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(3.))
+            .h(px(3.))
+            .child(
+                div()
+                    .absolute()
+                    .left(relative(pos / count as f32))
+                    .w(relative(1.0 / count as f32))
+                    .h_full()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(if layout.compact { 16. } else { 22. }))
+                            .h(px(3.))
+                            .rounded_full()
+                            .bg(solid(accent)),
+                    ),
+            ),
+    )
+}
+
+/// A step's opening: what it is about, large, and a line under it.
+fn intro(title: &'static str, line: &'static str, look: &Look, layout: Layout) -> Div {
+    div()
+        .px(px(if layout.compact { 12. } else { ROW_PAD }))
+        .pt(px(if layout.compact { 4. } else { 8. }))
+        .flex()
+        .flex_col()
+        .gap(px(if layout.compact { 6. } else { 8. }))
+        .child(
+            div()
+                .text_size(px(if layout.compact { 22. } else { 26. }))
+                .font_weight(FontWeight::BOLD)
+                .child(say(title)),
+        )
+        .child(
+            div()
+                .text_size(px(if layout.compact { 14. } else { 15. }))
+                .text_color(solid(look.palette.secondary))
+                .child(say(line)),
+        )
+}
+
+/// A notice chip with a fault, as Settings shows one.
+fn notice(look: &Look, text: impl Into<SharedString>) -> Div {
+    div()
+        .px(px(ROW_PAD))
+        .flex()
+        .child(chip(look).child(say(text)))
+}
+
+/// How wide `text` is at `size`, enough to keep the middle greeting clear
+/// of the ones around it without laying text out twice.
+fn text_width(text: &str, size: f32) -> f32 {
+    text.chars()
+        .map(|c| if c.is_ascii() { 0.62 } else { 1.0 })
+        .sum::<f32>()
+        * size
+}
+
+/// The welcome step: the current language's greeting centred on the page,
+/// with the others drifting around it, and the short summary docked at the
+/// bottom so it does not push the greeting off centre.
+fn welcome_body(view: &Oobe, layout: Layout) -> Div {
+    let look = &view.look;
+    let now = view.now;
+    let (dx, dy) = view.step_enter.offset(now);
+    let op = view.step_enter.opacity(now);
+    let (stage_op, stage_dy) = view.launch.item(0, now);
+    let (desc_op, desc_dy) = view.launch.item(1, now);
+    let tile = if layout.compact { 48.0 } else { 56.0 };
+    let glyph = if layout.compact { 24.0 } else { 28.0 };
+    let icons_gap = if layout.compact {
+        ISLAND_GAP * 1.5
+    } else {
+        ISLAND_GAP * 2.0
+    };
+    div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .overflow_hidden()
+        .left(px(dx))
+        .top(px(dy))
+        .opacity(op)
+        .px(px(layout.inset))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            div()
+                .relative()
+                .top(px(stage_dy))
+                .opacity(stage_op)
+                .w_full()
+                .max_w(px(layout.column))
+                .flex()
+                .justify_center()
+                .child(welcome_stage(view, layout)),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(layout.inset))
+                .right(px(layout.inset))
+                .bottom(px(if layout.compact { 8. } else { 12. }))
+                .flex()
+                .justify_center()
+                .child(
+                    div()
+                        .relative()
+                        .top(px(desc_dy))
+                        .opacity(desc_op)
+                        .w_full()
+                        .max_w(px(layout.column))
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(ISLAND_GAP))
+                        .child(
+                            div()
+                                .text_size(px(if layout.compact { 14. } else { 15. }))
+                                .text_color(solid(look.palette.secondary))
+                                .text_center()
+                                .child(say(
+                                    "Let's set up your device: the language and time zone, Wi-Fi, the latest \
+                                     updates, and your account. It takes a few minutes.",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .pt(px(if layout.compact { 8. } else { 12. }))
+                                .flex()
+                                .gap(px(icons_gap))
+                                .children(
+                                    [Icon::Language, Icon::Wifi, Icon::Update, Icon::Person].map(
+                                        |glyph_icon| {
+                                            div()
+                                                .size(px(tile))
+                                                .rounded(control_radius(look))
+                                                .bg(control_fill(look))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(icon(
+                                                    glyph_icon,
+                                                    px(glyph),
+                                                    solid(look.accent_text),
+                                                ))
+                                        },
+                                    ),
+                                ),
+                        ),
+                ),
+        )
+}
+
+/// The middle greeting and the ring of other languages around it. Every
+/// satellite is placed on an ellipse that starts just outside the middle
+/// text and widens to the edge, so none of them crosses it.
+fn welcome_stage(view: &Oobe, layout: Layout) -> Div {
+    let look = &view.look;
+    let now = view.now;
+    let frame = view.greeting.frame(now, look);
+    let greeting_size = if layout.compact { 48.0 } else { 88.0 };
+    let stage_h = if layout.compact { 240.0 } else { 320.0 };
+    let stage_w = layout.column;
+    let sat_size = if layout.compact { 14.0 } else { 20.0 };
+    let center_half_w = text_width(frame.text, greeting_size) * 0.5 + 6.0;
+    let center_half_h = greeting_size * 0.62;
+    let margin = if layout.compact { 6.0 } else { 12.0 };
+    let mut satellites: Vec<AnyElement> = Vec::new();
+    for slot in 0..SATELLITES {
+        let Some(sat) = view.greeting.satellite(slot, now, look) else {
+            continue;
+        };
+        let sat_w = text_width(sat.text, sat_size) + if layout.compact { 12.0 } else { 20.0 };
+        let sat_h = sat_size * 1.6;
+        let half_w = sat_w * 0.5;
+        let half_h = sat_h * 0.5;
+        let rx_in = center_half_w + half_w + margin;
+        let ry_in = center_half_h + half_h + margin * 0.8;
+        let rx_out = (stage_w * 0.5 - half_w - 2.0).max(rx_in + 8.0);
+        let ry_out = (stage_h * 0.5 - half_h - 2.0).max(ry_in + 8.0);
+        let rx = rx_in + (rx_out - rx_in) * sat.spread;
+        let ry = ry_in + (ry_out - ry_in) * sat.spread;
+        let x = stage_w * 0.5 + sat.angle.cos() * rx - half_w;
+        let y = stage_h * 0.5 + sat.angle.sin() * ry - half_h;
+        satellites.push(
+            div()
+                .absolute()
+                .left(px(x))
+                .top(px(y))
+                .w(px(sat_w))
+                .h(px(sat_h))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_center()
+                .text_size(px(sat_size))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(solid(look.palette.secondary))
+                .opacity(sat.opacity)
+                .child(say(sat.text))
+                .into_any_element(),
+        );
+    }
+    div()
+        .relative()
+        .w_full()
+        .h(px(stage_h))
+        .overflow_hidden()
+        .children(satellites)
+        .child(
+            div()
+                .absolute()
+                .left(px(0.))
+                .top(px(0.))
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .relative()
+                        .top(px(frame.dy))
+                        .opacity(frame.opacity)
+                        .text_center()
+                        .text_size(px(greeting_size))
+                        .font_weight(FontWeight::BOLD)
+                        .child(say(frame.text)),
+                ),
+        )
+}
+
+/// What a row of an island shows.
+struct RowSpec {
+    id: SharedString,
+    glyph: Option<Icon>,
+    title: SharedString,
+    detail: Option<SharedString>,
+    chosen: bool,
+    /// Whether the row is the first or the last of its island, so its
+    /// corners round to match.
+    ends: (bool, bool),
+}
+
+/// A row of an island: an icon tile, the title and the line under it, and a
+/// mark when it is chosen.
+fn row(
+    look: &Look,
+    spec: RowSpec,
+    cx: &mut Context<Oobe>,
+    action: impl Fn(&mut Oobe, &mut Window, &mut Context<Oobe>) + 'static,
+) -> Stateful<Div> {
+    let RowSpec {
+        id,
+        glyph,
+        title,
+        detail,
+        chosen,
+        ends: (first, last),
+    } = spec;
+    let radius = look.group_radius();
+    let tile = |glyph: Icon| {
+        div()
+            .size(px(TILE))
+            .rounded(px(nested_radius(radius, ROW_PAD)))
+            .bg(control_fill(look))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(glyph, px(ICON - 4.), solid(look.accent_text)))
+    };
+    let check_id = SharedString::from(format!("{id}-check"));
+    let pressed = color(look.palette.foreground, PRESSED_FILL);
+    let hovered = color(look.palette.foreground, 0.05);
+    let title_color = if chosen {
+        look.accent_text
+    } else {
+        look.palette.foreground
+    };
+    div()
+        .id(id)
+        .px(px(ROW_PAD))
+        .py(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(ROW_GAP))
+        .when(first, |d| d.rounded_t(px(radius)))
+        .when(last, |d| d.rounded_b(px(radius)))
+        .cursor_pointer()
+        .hover(move |s| s.bg(hovered))
+        .active(move |s| s.bg(pressed))
+        .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            action(view, window, cx)
+        }))
+        .children(glyph.map(tile))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .truncate()
+                        .text_size(px(15.))
+                        .font_weight(if chosen {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(solid(title_color))
+                        .child(say(title)),
+                )
+                .children(detail.map(|detail| {
+                    div()
+                        .truncate()
+                        .text_size(px(13.))
+                        .text_color(solid(look.palette.secondary))
+                        .child(say(detail))
+                })),
+        )
+        .child(sprung(check_id, look, if chosen { 1.0 } else { 0.0 }, {
+            let accent = look.accent;
+            move |at| {
+                div()
+                    .w(px(ICON))
+                    .flex()
+                    .justify_center()
+                    .opacity(at.clamp(0.0, 1.0))
+                    .child(icon(Icon::Read, px(ICON), solid(accent)))
+            }
+        }))
+}
+
+fn language_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyElement> {
+    let look = &view.look;
+    let mut parts: Vec<AnyElement> = vec![
+        intro(
+            "Language and time zone",
+            "The language the system and its apps show, and the clock's time zone. You can \
+             change both later in Settings.",
+            look,
+            layout,
+        )
+        .into_any_element(),
+    ];
+    let languages = crate::app::flow::LANGUAGES;
+    let chosen_language = view.flow.language.language;
+    let mut language_island = island(look);
+    for (ix, language) in languages.iter().enumerate() {
+        language_island = language_island.child(row(
+            look,
+            RowSpec {
+                id: SharedString::from(format!("language-{ix}")),
+                glyph: Some(Icon::Language),
+                title: language.label.into(),
+                detail: None,
+                chosen: *language == chosen_language,
+                ends: (ix == 0, ix + 1 == languages.len()),
+            },
+            cx,
+            move |view, _, cx| {
+                let change = view.flow.choose_language(*language);
+                view.settled(change, cx);
+                view.apply_language(cx);
+            },
+        ));
+    }
+    parts.push(language_island.into_any_element());
+    parts.push(
+        div()
+            .px(px(ROW_PAD))
+            .pt(px(4.))
+            .text_size(px(12.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(solid(look.accent_text))
+            .child(say("Time zone").to_uppercase())
+            .into_any_element(),
+    );
+    let zones = crate::app::flow::ZONES;
+    let chosen_zone = view.flow.language.zone;
+    let mut zones_island = island(look);
+    for (ix, zone) in zones.iter().enumerate() {
+        zones_island = zones_island.child(row(
+            look,
+            RowSpec {
+                id: SharedString::from(format!("zone-{ix}")),
+                glyph: None,
+                title: zone.label.into(),
+                detail: None,
+                chosen: *zone == chosen_zone,
+                ends: (ix == 0, ix + 1 == zones.len()),
+            },
+            cx,
+            move |view, _, cx| {
+                let change = view.flow.choose_zone(*zone);
+                view.settled(change, cx);
+                view.apply_language(cx);
+            },
+        ));
+    }
+    parts.push(zones_island.into_any_element());
+    if let Some(fault) = &view.flow.language_fault {
+        parts.push(notice(look, fault.clone()).into_any_element());
+    }
+    parts
+}
+
+/// The Wi-Fi step: the intro and the status above a virtual list of
+/// networks, which fills what is left of the window.
+fn wifi_body(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
+    let look = &view.look;
+    let now = view.now;
+    let (dx, dy) = view.step_enter.offset(now);
+    let op = view.step_enter.opacity(now);
+    let mut head_parts: Vec<AnyElement> = vec![
+        intro(
+            "Connect to Wi-Fi",
+            "Join a network to bring the device up to date now. You can also go on and connect \
+             later.",
+            look,
+            layout,
+        )
+        .into_any_element(),
+    ];
+    if !view.flow.wifi.state.available {
+        head_parts.push(notice(look, "Wi-Fi is not available on this device").into_any_element());
+        return div()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .left(px(dx))
+            .top(px(dy))
+            .opacity(op)
+            .flex()
+            .flex_col()
+            .gap(px(ISLAND_GAP))
+            .py(px(ISLAND_GAP))
+            .child(
+                div().px(px(layout.inset)).child(
+                    div()
+                        .w_full()
+                        .max_w(px(layout.column))
+                        .mx_auto()
+                        .flex()
+                        .flex_col()
+                        .gap(px(ISLAND_GAP))
+                        .children(head_parts),
+                ),
+            );
+    }
+    let wifi = &view.flow.wifi;
+    let busy = wifi.state.scanning || wifi.joining.is_some();
+    let status: SharedString = if let Some(name) = &wifi.state.connected {
+        format!("{} {name}", say("Connected")).into()
+    } else if wifi.joining.is_some() {
+        say("Connecting…")
+    } else if wifi.state.scanning {
+        say("Scanning…")
+    } else if wifi.state.networks.is_empty() {
+        say("No networks found")
+    } else {
+        "".into()
+    };
+    let pulse = if busy && !look.reduced_motion() {
+        let seconds = now.saturating_duration_since(view.started).as_secs_f32();
+        0.55 + 0.45 * (seconds * 6.0).sin().abs()
+    } else {
+        1.0
+    };
+    let head = island(look)
+        .px(px(ROW_PAD))
+        .py(px(12.))
+        .flex()
+        .items_center()
+        .gap(px(12.))
+        .child(
+            div()
+                .opacity(pulse)
+                .child(icon(Icon::Wifi, px(ICON), solid(look.accent_text))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_size(px(15.))
+                .child(status),
+        )
+        .child(
+            button(
+                look,
+                "wifi-scan",
+                "Scan again",
+                false,
+                wifi.joining.is_none(),
+                cx,
+                |view, _, cx| view.scan(cx),
+            )
+            .flex_none(),
+        );
+    head_parts.push(head.into_any_element());
+    if let Some(fault) = &wifi.fault {
+        head_parts.push(notice(look, fault.clone()).into_any_element());
+    }
+    if let Some(fault) = &wifi.scan_fault {
+        head_parts.push(notice(look, fault.clone()).into_any_element());
+    }
+
+    let count = view.flow.wifi.state.networks.len();
+    keep_count(&view.wifi_list, count);
+    let list = island_list(
+        &view.wifi_list,
+        look,
+        0.0,
+        0.0,
+        cx,
+        |view, ix, _window, cx| {
+            let Some(network) = view.flow.wifi.state.networks.get(ix).cloned() else {
+                return Item::None;
+            };
+            let count = view.flow.wifi.state.networks.len();
+            let chosen = view.flow.wifi.state.connected.as_deref() == Some(network.name.as_str());
+            let (row_op, row_dy) = row_enter(view, ix);
+            let row = network_row(view, ix, network, chosen, cx)
+                .relative()
+                .top(px(row_dy))
+                .opacity(row_op);
+            Item::row(Segment::at(ix, count), Some(ROW_PAD + TILE + ROW_GAP), row)
+        },
+    );
+    div()
+        .flex_1()
+        .min_h_0()
+        .relative()
+        .left(px(dx))
+        .top(px(dy))
+        .opacity(op)
+        .flex()
+        .flex_col()
+        .gap(px(ISLAND_GAP))
+        .py(px(ISLAND_GAP))
+        .child(
+            div().px(px(layout.inset)).child(
+                div()
+                    .w_full()
+                    .max_w(px(layout.column))
+                    .mx_auto()
+                    .flex()
+                    .flex_col()
+                    .gap(px(ISLAND_GAP))
+                    .children(head_parts),
+            ),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .max_w(px(layout.column + 2.0 * CONTENT_EDGE))
+                .mx_auto()
+                .child(list),
+        )
+}
+
+/// How far a Wi-Fi row has risen and faded in since its list arrived.
+fn row_enter(view: &Oobe, ix: usize) -> (f32, f32) {
+    if view.look.reduced_motion() {
+        return (1.0, 0.0);
+    }
+    let scale = view.look.duration_scale.max(0.01);
+    let elapsed = view
+        .now
+        .saturating_duration_since(view.wifi_enter)
+        .as_secs_f32()
+        * 1000.0;
+    let delay = (ix.min(10) as f32) * 26.0 * scale;
+    let span = 300.0 * scale;
+    let t = ease_out_cubic(((elapsed - delay) / span).clamp(0.0, 1.0));
+    (t, 14.0 * (1.0 - t))
+}
+
+fn network_row(
+    view: &Oobe,
+    ix: usize,
+    network: Network,
+    chosen: bool,
+    cx: &mut Context<Oobe>,
+) -> Stateful<Div> {
+    let look = &view.look;
+    let glyph = match network.strength {
+        0..=25 => Icon::WifiWeak,
+        26..=60 => Icon::WifiFair,
+        _ => Icon::WifiGood,
+    };
+    let count = view.flow.wifi.state.networks.len();
+    row(
+        look,
+        RowSpec {
+            id: SharedString::from(format!("network-{ix}-{}", network.name)),
+            glyph: Some(glyph),
+            title: SharedString::from(network.name.clone()),
+            detail: Some(say(if network.secured { "Secured" } else { "Open" })),
+            chosen,
+            ends: (ix == 0, ix + 1 == count),
+        },
+        cx,
+        move |view, _, cx| view.choose_network(network.clone(), cx),
+    )
+}
+
+fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
+    let look = &view.look;
+    let (line, fault): (&'static str, Option<String>) = match &view.flow.updates {
+        Updates::Idle => ("Update the system now, or skip and do it later.", None),
+        Updates::Checking => ("Checking…", None),
+        Updates::Progress { done, total } => {
+            return progress_island(view, layout, *done, *total);
+        }
+        Updates::UpToDate => ("Everything is up to date", None),
+        Updates::Finished => ("Updates installed", None),
+        Updates::Unavailable => (
+            "The package service is not installed, so there is nothing to update here.",
+            None,
+        ),
+        Updates::Failed(why) => ("The update failed", Some(why.clone())),
+    };
+    let action = match &view.flow.updates {
+        Updates::Idle => Some(button(
+            look,
+            "updates-start",
+            "Update now",
+            true,
+            true,
+            cx,
+            |view, _, cx| view.start_updates(cx),
+        )),
+        Updates::Failed(_) => Some(button(
+            look,
+            "updates-retry",
+            "Try again",
+            false,
+            true,
+            cx,
+            |view, _, cx| view.retry_updates(cx),
+        )),
+        _ => None,
+    };
+    let pulse = if view.flow.updates.busy() && !look.reduced_motion() {
+        let seconds = view
+            .now
+            .saturating_duration_since(view.started)
+            .as_secs_f32();
+        0.55 + 0.45 * (seconds * 6.0).sin().abs()
+    } else {
+        1.0
+    };
+    let line_row = |stretch: bool| {
+        let row = div().flex().items_center().gap(px(12.));
+        let row = if stretch { row.flex_1().min_w_0() } else { row };
+        row.child(
+            div()
+                .opacity(pulse)
+                .child(icon(Icon::Update, px(ICON), solid(look.accent_text))),
+        )
+        .child(div().flex_1().min_w_0().text_size(px(15.)).child(say(line)))
+    };
+    let status = if layout.compact {
+        island(look)
+            .px(px(ROW_PAD))
+            .py(px(14.))
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(line_row(false))
+            .children(action.map(|action| div().flex().child(action)))
+    } else {
+        island(look)
+            .px(px(ROW_PAD))
+            .py(px(14.))
+            .flex()
+            .items_center()
+            .gap(px(12.))
+            .child(line_row(true))
+            .children(action.map(|action| action.flex_none()))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(ISLAND_GAP))
+        .child(intro(
+            "Updates",
+            "Bring the installed packages up to date before you start. This can take a while on \
+             a fresh device.",
+            look,
+            layout,
+        ))
+        .child(status)
+        .children(fault.map(|why| notice(look, why)))
+}
+
+fn progress_island(view: &Oobe, layout: Layout, done: u32, total: u32) -> Div {
+    let look = &view.look;
+    let fraction = view.update_progress.value().clamp(0.0, 1.0);
+    let pulse = if !look.reduced_motion() {
+        let seconds = view
+            .now
+            .saturating_duration_since(view.started)
+            .as_secs_f32();
+        0.55 + 0.45 * (seconds * 6.0).sin().abs()
+    } else {
+        1.0
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(ISLAND_GAP))
+        .child(intro(
+            "Updates",
+            "Bring the installed packages up to date before you start. This can take a while on \
+             a fresh device.",
+            look,
+            layout,
+        ))
+        .child(
+            island(look)
+                .px(px(ROW_PAD))
+                .py(px(14.))
+                .flex()
+                .flex_col()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .child(div().opacity(pulse).child(icon(
+                            Icon::Update,
+                            px(ICON),
+                            solid(look.accent_text),
+                        )))
+                        .child(
+                            div()
+                                .flex_1()
+                                .text_size(px(15.))
+                                .child(say("Downloading and installing…")),
+                        ),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(6.))
+                        .rounded_full()
+                        .bg(control_fill(look))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(fraction))
+                                .rounded_full()
+                                .bg(solid(look.accent)),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(solid(look.palette.secondary))
+                        .child(format!("{done} / {total}")),
+                ),
+        )
+}
+
+fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyElement> {
+    let look = &view.look;
+    let account = &view.flow.account;
+    let mut parts: Vec<AnyElement> = vec![
+        intro(
+            "Your account",
+            "The first account is an administrator: it can install software and change the \
+             system. The system starts in it when setup is done.",
+            look,
+            layout,
+        )
+        .into_any_element(),
+    ];
+    if account.created {
+        let (created_op, created_dy) = match view.created_at {
+            Some(at) if !look.reduced_motion() => {
+                let scale = look.duration_scale.max(0.01);
+                let elapsed = view.now.saturating_duration_since(at).as_secs_f32() * 1000.0;
+                let t = ease_out_cubic((elapsed / (420.0 * scale)).clamp(0.0, 1.0));
+                (t, 14.0 * (1.0 - t))
+            }
+            _ => (1.0, 0.0),
+        };
+        parts.push(
+            island(look)
+                .relative()
+                .top(px(created_dy))
+                .opacity(created_op)
+                .px(px(ROW_PAD))
+                .py(px(16.))
+                .flex()
+                .items_center()
+                .gap(px(ROW_GAP))
+                .child(
+                    div()
+                        .size(px(TILE))
+                        .rounded(px(nested_radius(look.group_radius(), ROW_PAD)))
+                        .bg(control_fill(look))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(icon(Icon::Person, px(ICON - 4.), solid(look.accent_text))),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(SharedString::from(account.username.clone())),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .text_color(solid(look.palette.secondary))
+                                .child(say("Account created")),
+                        ),
+                )
+                .into_any_element(),
+        );
+    } else {
+        let field = |label: &'static str, input: &gpui::Entity<TextInput>| -> Div {
+            div()
+                .px(px(ROW_PAD))
+                .py(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(solid(look.accent_text))
+                        .child(say(label).to_uppercase()),
+                )
+                .child(field_box(look, input.clone()))
+        };
+        parts.push(
+            island(look)
+                .flex()
+                .flex_col()
+                .child(field("Username", &view.username))
+                .child(field("Your name", &view.real_name))
+                .child(field("Password", &view.password))
+                .child(field("Repeat the password", &view.again))
+                .into_any_element(),
+        );
+        parts.push(
+            island(look)
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .px(px(ROW_PAD))
+                        .pt(px(14.))
+                        .pb(px(4.))
+                        .flex()
+                        .items_center()
+                        .gap(px(ROW_GAP))
+                        .child(
+                            div()
+                                .size(px(TILE))
+                                .rounded(px(nested_radius(look.group_radius(), ROW_PAD)))
+                                .bg(control_fill(look))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(icon(Icon::Lock, px(ICON - 4.), solid(look.accent_text))),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .text_size(px(15.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(say("Root account")),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.))
+                                        .text_color(solid(look.palette.secondary))
+                                        .child(say("Optional")),
+                                ),
+                        ),
+                )
+                .child(field("Root password", &view.root_password))
+                .child(field("Repeat root password", &view.root_again))
+                .child(
+                    div()
+                        .px(px(ROW_PAD))
+                        .pb(px(14.))
+                        .text_size(px(12.))
+                        .text_color(solid(look.palette.secondary))
+                        .child(say(
+                            "Leave the root password empty to keep root locked. The first \
+                             account can use sudo.",
+                        )),
+                )
+                .into_any_element(),
+        );
+        let fault = if account.busy {
+            Some("Creating the user…".to_owned())
+        } else if let Some(fault) = &account.fault {
+            Some(fault.clone())
+        } else if !account.username.is_empty() {
+            account.fault().map(|fault| fault.into_owned())
+        } else {
+            None
+        };
+        if let Some(fault) = fault {
+            parts.push(notice(look, fault).into_any_element());
+        }
+    }
+    if let Some(fault) = &view.flow.start_fault {
+        parts.push(notice(look, fault.clone()).into_any_element());
+    }
+    let _ = cx;
+    parts
+}
+
+/// The shared text input in its box, as Settings draws one.
+fn field_box(look: &Look, input: gpui::Entity<TextInput>) -> Div {
+    denial_look_gpui::input::press_anywhere(div(), &input)
+        .w_full()
+        .flex_none()
+        .min_w_0()
+        .h(px(TOUCH))
+        .flex()
+        .items_center()
+        .px(px(11.))
+        .rounded(control_radius(look))
+        .bg(control_fill(look))
+        .text_color(solid(look.palette.foreground))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_color(solid(look.palette.foreground))
+                .child(input),
+        )
+}
+
+/// A labelled button inside an island; not live shows faint and does nothing.
+fn button(
+    look: &Look,
+    id: &'static str,
+    label: impl Into<SharedString>,
+    accent: bool,
+    live: bool,
+    cx: &mut Context<Oobe>,
+    action: impl Fn(&mut Oobe, &mut Window, &mut Context<Oobe>) + 'static,
+) -> Stateful<Div> {
+    let foreground = look.palette.foreground;
+    let ink = if accent { look.on_accent } else { foreground };
+    let pressed = if accent {
+        solid(lerp_rgb(look.accent, foreground, PRESSED_FILL))
+    } else {
+        color(foreground, PRESSED_FILL)
+    };
+    let under = if accent {
+        solid(lerp_rgb(look.accent, foreground, PRESSED_FILL / 2.))
+    } else {
+        color(foreground, (CONTROL_FILL + PRESSED_FILL) / 2.)
+    };
+    let button = div()
+        .id(id)
+        .flex_1()
+        .min_w_0()
+        .h(px(TOUCH))
+        .px(px(18.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .rounded(control_radius(look))
+        .truncate()
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(solid(ink))
+        .bg(if accent {
+            solid(look.accent)
+        } else {
+            control_fill(look)
+        })
+        .child(say(label));
+    if !live {
+        return button.opacity(0.5);
+    }
+    button
+        .cursor_pointer()
+        .hover(move |s| s.bg(under))
+        .active(move |s| s.bg(pressed))
+        .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
+            cx.stop_propagation();
+            action(view, window, cx)
+        }))
+}
+
+/// Previous / Next, as Welcome's commands.
+fn commands(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
+    let look = &view.look;
+    let command = |button: Stateful<Div>| {
+        let wrap = div().flex_1().flex().child(button);
+        if layout.compact {
+            wrap
+        } else {
+            wrap.max_w(px(COMMAND))
+        }
+    };
+    let back = (view.flow.at > 0).then(|| {
+        button(
+            look,
+            "back",
+            "Previous",
+            false,
+            true,
+            cx,
+            |view, window, cx| view.back(window, cx),
+        )
+    });
+    let has_back = back.is_some();
+    let onward = button(
+        look,
+        "next",
+        view.flow.onward(),
+        true,
+        view.flow.next_live(),
+        cx,
+        |view, window, cx| view.next(window, cx),
+    );
+    div()
+        .flex()
+        .when(has_back, |d| d.justify_between())
+        .when(!has_back, |d| d.justify_end())
+        .gap(px(if layout.compact { 10. } else { 16. }))
+        .children(back.map(command))
+        .child(command(onward))
+}
+
+/// The password sheet for a secured network.
+fn sheet(view: &Oobe, network: Network, layout: Layout, cx: &mut Context<Oobe>) -> Stateful<Div> {
+    let look = &view.look;
+    modal_island(look)
+        .w(px(420.))
+        .max_w(px(layout.column))
+        .p(px(ROW_PAD))
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .id("wifi-sheet")
+        .on_mouse_down(
+            gpui::MouseButton::Left,
+            cx.listener(|_, _, _, cx| cx.stop_propagation()),
+        )
+        .child(
+            div()
+                .text_size(px(18.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(SharedString::from(format!(
+                    "{} {}",
+                    say("Password"),
+                    network.name
+                ))),
+        )
+        .child(field_box(look, view.wifi_password.clone()))
+        .child(
+            div()
+                .flex()
+                .gap(px(10.))
+                .child(button(
+                    look,
+                    "sheet-cancel",
+                    "Cancel",
+                    false,
+                    true,
+                    cx,
+                    |view, _, cx| view.dismiss_sheet(cx),
+                ))
+                .child(button(
+                    look,
+                    "sheet-join",
+                    "Join",
+                    true,
+                    view.flow.wifi.joining.is_none(),
+                    cx,
+                    |view, window, cx| view.submit_wifi_password(window, cx),
+                )),
+        )
+}

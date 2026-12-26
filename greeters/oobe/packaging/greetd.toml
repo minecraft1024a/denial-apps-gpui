@@ -1,0 +1,18 @@
+# /etc/greetd/config.toml — first boot, before any user exists.
+#
+# denial-oobe is a greetd greeter: greetd starts it as the `greeter` user
+# with GREETD_SOCK pointing at its socket. It creates the first user and
+# asks greetd to start that user's session when setup finishes.
+#
+# denial-oobe is a Wayland client and needs a display. The greeter-side
+# compositor host is ADR-0001's decision and belongs to upstream Denial;
+# the command below is the host entry that runs denial-oobe as its client.
+# Until that entry lands, run denial-oobe as a normal window under any
+# Wayland compositor for development (without greetd).
+
+[terminal]
+vt = 1
+
+[default_session]
+command = "denial-greeter-host /usr/bin/denial-oobe"
+user = "greeter"

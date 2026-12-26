@@ -3,7 +3,8 @@
 会话内组件（运行在已登录用户的 Denial 会话中），每个子目录一个组件，目录名使用
 小写短名（`snake_case`）。
 
-包括：OOBE、控制面板，以及其他桌面应用。
+包括：控制面板，以及其他桌面应用。首次启动向导 OOBE 是登录前组件，位于
+[`../greeters/oobe/`](../greeters/oobe/README.md)（见 ADR-0003）。
 
 标准结构、命名与必需文件见 [`../docs/conventions.md`](../docs/conventions.md) 第 3 节；
 新建流程见 [`../docs/development.md`](../docs/development.md)；OOBE 与控制面板的

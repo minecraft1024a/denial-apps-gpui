@@ -15,6 +15,12 @@
 - 版本号用 `0.0.0`（`publish = false`）；需要跨仓库复用时再讨论发布。
 - 新增第三方依赖按 [`../docs/reuse.md`](../docs/reuse.md) 的流程登记。
 
+已建立的共享 crate：
+
+- `denial-greeter-oobe-protocol`：`denial-oobe` 与 `denial-oobe-service` 之间的
+  契约（`org.denialwm.Oobe1` 名字 / 路径、状态词、输入校验），见
+  [`denial-greeter-oobe-protocol/README.md`](denial-greeter-oobe-protocol/README.md)
+
 计划中的共享能力（第一个组件落地时按需建立，不预先造空壳）：
 
 - `denial-app-config`：schema 加载、校验、迁移、监听、原子写入

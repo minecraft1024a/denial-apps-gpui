@@ -44,9 +44,9 @@
 - `0002-greeter-auth-session-security.md`：greeter 的认证与会话模型（greetd IPC
   边界、PAM 由 greetd 处理、会话白名单、用户发现、logind 电源、凭据生命周期与
   清零、崩溃转储 / 日志安全、最低 greetd 版本）。
-- `0003-oobe-vs-welcome.md`：OOBE 与 Denial Welcome 的关系（扩展、替代或并存
-  条件；`$XDG_CONFIG_HOME/denial/welcome` 标记与 `--autostart` 语义；如何避免
-  两个向导同时运行）。
+- `0003-oobe-vs-welcome.md`：已决定，见 [0003-oobe-vs-welcome.md](0003-oobe-vs-welcome.md)
+  ——OOBE 是 greetd greeter，与 Welcome 并存不重叠；特权操作走 `org.denialwm.Oobe1`
+  系统服务。
 - `0004-control-panels-scope.md`：控制面板的范围及与 Denial Settings 的边界（哪些
   面板做在本仓库、哪些应提交到 `denial-apps/apps/settings` 上游）。
 - `0005-config-schema-toolchain.md`：配置 schema 格式、`build.rs` 生成 Rust 类型

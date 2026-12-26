@@ -64,8 +64,10 @@
 - **登录管理器（greeter）**：
   - 通过 greetd IPC 完成认证与会话启动，PAM 由 greetd 处理；不直接链接 libpam，
     除非 ADR 明确决定。
-  - 以 `greeter` 用户运行，**永远不以 root 运行**；不读取用户家目录；不持久化
-    密码；不把密码写入日志、崩溃报告或配置；内存中的凭据尽快清零。
+  - 以 `greeter` 用户运行，**永远不以 root 运行**；唯一例外是 OOBE 的配套 root
+    系统服务（`greeters/oobe-service/`，见 ADR-0003：最小接口、只接受 `greeter`
+    调用）；不读取用户家目录；不持久化密码；不把密码写入日志、崩溃报告或配置；
+    内存中的凭据尽快清零。
   - 会话列表只暴露允许的 Denial 会话（`.desktop` 白名单）；电源操作用 logind；
     用户列表用 AccountsService / `/etc/passwd` 的只读来源。
   - 登录前的软键盘、合成器宿主是已知难点：先完成 ADR（见
@@ -193,7 +195,7 @@ denial-apps-gpui/
 ├── Cargo.toml                  # 根 workspace：apps/*、greeters/*、crates/*
 ├── Cargo.lock
 ├── apps/
-│   └── <app>/                  # 会话内组件：OOBE、控制面板、其他应用
+│   └── <app>/                  # 会话内组件：控制面板、其他应用
 │       ├── README.md
 │       ├── Cargo.toml          # crate / binary：denial-<app>
 │       ├── config.schema.json  # 配置唯一事实来源
@@ -209,7 +211,7 @@ denial-apps-gpui/
 │       ├── packaging/          # .desktop、metainfo、图标、打包脚本
 │       └── docs/               # 可选：应用专属文档
 ├── greeters/
-│   └── <greeter>/              # 登录前组件：登录管理器（greetd greeter）
+│   └── <greeter>/              # 登录前组件：OOBE、登录管理器（greetd greeter）与配套系统服务
 │       ├── README.md
 │       ├── Cargo.toml          # crate / binary：denial-<greeter>
 │       ├── config.schema.json  # 系统级配置唯一事实来源

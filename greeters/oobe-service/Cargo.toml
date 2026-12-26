@@ -1,0 +1,25 @@
+[package]
+name = "denial-oobe-service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "Root D-Bus service (org.denialwm.Oobe1) that creates the first user and sets the system up for denial-oobe."
+
+[[bin]]
+name = "denial-oobe-service"
+path = "src/main.rs"
+
+[lib]
+name = "denial_oobe_service"
+path = "src/lib.rs"
+
+[dependencies]
+async-channel.workspace = true
+denial-greeter-oobe-protocol.workspace = true
+denial-packages.workspace = true
+futures-lite.workspace = true
+libc.workspace = true
+log.workspace = true
+zbus.workspace = true
