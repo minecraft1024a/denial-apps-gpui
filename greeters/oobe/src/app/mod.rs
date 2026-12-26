@@ -515,12 +515,10 @@ impl Oobe {
         if !was_created && self.flow.account.created {
             self.created_at = Some(Instant::now());
         }
-        if let Updates::Progress { done, total } = self.flow.updates {
-            let target = if total == 0 {
-                0.0
-            } else {
-                done as f32 / total as f32
-            };
+        if let Updates::Progress { done, total } = self.flow.updates
+            && total > 0
+        {
+            let target = (done as f32 / total as f32).clamp(0.0, 1.0);
             if (self.update_progress.target() - target).abs() > 0.001 {
                 self.update_progress.set_target(target, Instant::now());
             }

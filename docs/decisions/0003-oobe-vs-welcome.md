@@ -1,6 +1,6 @@
 # 0003. OOBE 作为 greetd greeter 运行，特权操作走专用系统服务
 
-- 状态：已接受
+- 状态：已接受（包更新后端已由 [0009](0009-oobe-distro-package-managers.md) 取代；其余结论仍有效）
 - 日期：2026-12-26
 - 相关：[`docs/architecture.md`](../architecture.md)、[`docs/reuse.md`](../reuse.md)
   第 11 节、Denial `docs/WELCOME_APP.md`、`docs/SESSION_STARTUP.md`、

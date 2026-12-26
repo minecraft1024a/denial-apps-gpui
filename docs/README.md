@@ -51,7 +51,7 @@ commit 见 [`compatibility.md`](compatibility.md)。
 - `libraries/denial-look-gpui`：island / glass group / chip / modal、input、icons、`island_list`、motion、`under_status_bar`、`zoom_app`
 - `apps/settings`（含 Welcome、`src/settings/welcome.rs`、`src/welcome.rs`）
 - `apps/polkit`（polkit / Access / 文件选择 / 屏幕共享对话框）
-- 其他应用与库（`denial-wallpaper`、`denial-packages`、`denial-contacts`、`denial-clock`）按需参考
+- 其他应用与库（`denial-wallpaper`、`denial-contacts`、`denial-clock` 等）按需参考
 
 **denialwm/gpui**（<https://github.com/denialwm/gpui>）
 

@@ -13,7 +13,9 @@ Denial Welcome 仍会按自己的标记运行。
 
 - **没有实际上机验证**：目前只通过了单元测试与 `--offline` 离线演示，没有在真实
   greetd + PAM + systemd + D-Bus 的测试机或 VM 上跑过完整首次开机，也没有做
-  视觉验收。请先在可丢弃的 VM / 测试镜像里验证，不要直接装到日常系统。
+  视觉验收。更新后端按发行版选择包管理器，但只在单元测试中验证了命令构造与输出
+  解析，尚未在各发行版真实镜像上运行。请先在可丢弃的 VM / 测试镜像里验证，不要
+  直接装到日常系统。
 - **内置软键盘（OSK）**：登录前没有 Denial shell，Denial 自带的屏幕键盘不会运行。
   OOBE 自带一个 GPUI 软键盘（`src/app/osk.rs` + `ui/view.rs`），照 Denial
   `ShellOskPanel` 的布局与外观实现，作为窗口底部面板在字段聚焦时滑入，覆盖
@@ -44,7 +46,7 @@ Denial Welcome 仍会按自己的标记运行。
 | 欢迎 | 页面正中显示当前系统语言的问候，其他语言在周围环上向外扩散、淡出并瞬移成别的语言（尊重 reduced motion），介绍将要设置的内容 | 无 |
 | 语言与时区 | 选择界面语言（English / 简体中文）与时区，立即调用系统服务设置 | `org.denialwm.Oobe1` → `org.freedesktop.locale1` / `timedate1` |
 | Wi-Fi | 扫描并加入网络；开放网络直接加入，加密网络在密码 sheet 中输入 | NetworkManager 或 iwd（系统总线） |
-| 更新 | 由用户决定“立即更新”或“暂时跳过”；开始后刷新软件源、计划升级并安装 | `org.denialwm.Oobe1` → `org.denialwm.Packages1`；服务不存在时显示“不可用”并允许继续 |
+| 更新 | 由用户决定“立即更新”或“暂时跳过”；开始后由系统服务检测发行版并调用其包管理器升级 | `org.denialwm.Oobe1` → 发行版包管理器（pacman / apt-get / dnf / zypper / apk / xbps-install）；没有受支持的包管理器时显示“不可用”并允许继续（ADR-0009） |
 | 账号 | 创建第一个本地用户（用户名、显示名、密码、登录 shell、附加组），用户密码与可选的 root 密码分两块显示，然后启动会话 | `org.denialwm.Oobe1` + greetd IPC |
 
 配置可以关闭除账号外的任意步骤（见下）；账号步骤不能关闭。
@@ -117,7 +119,8 @@ OOBE 自身以 `greeter` 用户运行，创建用户、设置系统语言 / 时�
 
 - 调用方必须是 `greeter` 用户（服务端校验 uid + 系统总线策略）；
 - 方法返回状态字符串（`ok`、`taken`、`unavailable`、`checking`、`up-to-date`、
-  `finished`、`progress <done> <total>`、`failed <why>`）；
+  `finished`、`progress <done> <total>`、`failed <why>`）；更新进度中 `total == 0`
+  表示包管理器不报告总数，界面显示不定进度条；
 - 服务未安装时，语言 / 时区与更新步骤显示不可用或跳过；账号步骤必须服务可用。
 
 密码只在内存中：账号步骤提交时把密码交给服务，随后清空界面字段与 `Flow` 中的
@@ -184,7 +187,7 @@ install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.conf \
 | 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（有物理键盘时自动关闭，可用 `keyboard.show_osk` 覆盖；可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
 | 语言、时区 | systemd-localed（`org.freedesktop.locale1`）与 timedated（`org.freedesktop.timedate1`） | 服务返回 `unavailable`，步骤可继续 |
 | Wi-Fi | NetworkManager 或 iwd（系统总线） | 步骤显示 Wi-Fi 不可用，可继续 |
-| 更新（可选） | Denial 的 `org.denialwm.Packages1` | 显示不可用，可跳过 |
+| 更新（可选） | 发行版包管理器：`pacman` / `apt-get` / `dnf` / `zypper` / `apk` / `xbps-install`（由 `denial-oobe-service` 按 `/etc/os-release` 检测并直接调用） | 显示不可用，可跳过；Gentoo / NixOS 等暂不支持 |
 | 创建账号 | `useradd` / `userdel` / `chpasswd`（shadow-utils）与 `/usr/share/zoneinfo` | 账号步骤失败 |
 | 启动的会话 | `finish.command` 指向的会话启动器（默认 `/usr/bin/denial-session`，必须是绝对路径） | 无法进入桌面 |
 
@@ -203,7 +206,7 @@ Station、Network 与 AgentManager / Agent 接口）。
 schema_version = 1
 ```
 
-没有无线网卡或没有 Denial 包服务的发行版可以关闭对应步骤：
+没有无线网卡或没有受支持的包管理器的发行版可以关闭对应步骤：
 
 ```toml
 schema_version = 1
@@ -242,7 +245,7 @@ greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进�
 - [ ] 首次开机进入 OOBE，各步骤前进 / 后退与竖屏 / 横屏布局正常（视觉由人验收）
 - [ ] 语言、时区设置实际生效
 - [ ] Wi-Fi 扫描与连接（开放网络与加密网络）
-- [ ] 更新可跳过，也可执行；没有 `org.denialwm.Packages1` 时显示不可用并可继续
+- [ ] 更新可跳过，也可执行；pacman / apk 显示计数进度，apt / dnf / zypper / xbps 显示不定进度条；没有受支持的包管理器时显示不可用并可继续
 - [ ] 创建的第一个用户可登录；root 密码留空时 root 仍锁定，填写后可 `su`
 - [ ] 完成后 greetd 直接进入新用户会话；注销 / 重启后进入正常登录管理器，而不是
       再次进入 OOBE

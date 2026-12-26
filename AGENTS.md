@@ -258,7 +258,8 @@ denial-apps-gpui/
 | 权限确认 / 提权 | Denial polkit agent、portal Access | 自己弹密码 / PIN 框 |
 | 启动器与图标 | `.desktop` + hicolor 图标 + metainfo | 自建应用网格 / 启动器 |
 | 系统状态与控制 | 控制协议 v1（`denialctl` / `control.sock`） | 读合成器私有状态或 socket |
-| 壁纸 / 包管理 / 联系人等 | `denial-wallpaper`、`denial-packages`、`denial-contacts` 等共享库（需要时固定 commit 复用） | 重写 D-Bus 代理或数据模型 |
+| 壁纸 / 联系人等 | `denial-wallpaper`、`denial-contacts` 等共享库（需要时固定 commit 复用） | 重写 D-Bus 代理或数据模型 |
+| 包更新（OOBE） | 各发行版包管理器（pacman / apt-get / dnf / zypper / apk / xbps-install），见 ADR-0009 | 依赖 `org.denialwm.Packages1` 或用 shell 拼接命令 |
 | 首次启动向导 | 先查 Denial Welcome 的流程与标记，按 ADR 决定扩展 / 替代 / 并存 | 与 Welcome 同时运行两个向导 |
 | 登录认证 | greetd IPC（PAM 由 greetd 处理）+ logind 电源 + AccountsService / `/etc/passwd` | 自己链接 PAM、以 root 运行、存密码 |
 

@@ -25,7 +25,9 @@ pub mod said {
     pub const FINISHED: &str = "finished";
     pub const FAILED: &str = "failed";
 
-    /// `progress <done> <total>`.
+    /// `progress <done> <total>`. A `total` of `0` means the package
+    /// manager does not report a count: the wizard shows an indeterminate
+    /// bar and ignores `done`.
     pub fn progress(done: u32, total: u32) -> String {
         format!("progress {done} {total}")
     }
@@ -265,6 +267,7 @@ mod tests {
     #[test]
     fn status_words_round_trip() {
         assert_eq!(said::numbers(&said::progress(3, 10)), Some((3, 10)));
+        assert_eq!(said::numbers(&said::progress(0, 0)), Some((0, 0)));
         assert_eq!(said::numbers(said::CHECKING), None);
         assert_eq!(said::numbers("progress 3"), None);
         assert_eq!(said::numbers("progress a b"), None);

@@ -18,7 +18,6 @@ gpui = { git = "https://github.com/denialwm/gpui.git", rev = "559328586ce062d375
 gpui_platform = { git = "https://github.com/denialwm/gpui.git", rev = "559328586ce062d375fa6e79be13d8a8468b5ac4", features = ["wayland"] }
 denial-look = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91d9e3749c487d2a04b1e8fa43e889bb9f244f" }
 denial-look-gpui = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91d9e3749c487d2a04b1e8fa43e889bb9f244f" }
-denial-packages = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91d9e3749c487d2a04b1e8fa43e889bb9f244f" }
 denial-greeter-oobe-protocol = { path = "crates/denial-greeter-oobe-protocol" }
 
 # Third-party crates shared by more than one member; versions are the ones

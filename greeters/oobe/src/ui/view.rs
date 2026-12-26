@@ -904,7 +904,7 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
         Updates::UpToDate => ("Everything is up to date", None),
         Updates::Finished => ("Updates installed", None),
         Updates::Unavailable => (
-            "The package service is not installed, so there is nothing to update here.",
+            "No supported package manager was found, so there is nothing to update here.",
             None,
         ),
         Updates::Failed(why) => ("The update failed", Some(why.clone())),
@@ -987,16 +987,82 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
 
 fn progress_island(view: &Oobe, layout: Layout, done: u32, total: u32) -> Div {
     let look = &view.look;
-    let fraction = view.update_progress.value().clamp(0.0, 1.0);
+    let seconds = view
+        .now
+        .saturating_duration_since(view.started)
+        .as_secs_f32();
     let pulse = if !look.reduced_motion() {
-        let seconds = view
-            .now
-            .saturating_duration_since(view.started)
-            .as_secs_f32();
         0.55 + 0.45 * (seconds * 6.0).sin().abs()
     } else {
         1.0
     };
+    let bar = if total > 0 {
+        let fraction = view.update_progress.value().clamp(0.0, 1.0);
+        div()
+            .h_full()
+            .w(relative(fraction))
+            .rounded_full()
+            .bg(solid(look.accent))
+    } else {
+        // No total from this package manager: a segment slides back and
+        // forth; with reduced motion it stays still at the start.
+        let width = 0.35;
+        let left = if look.reduced_motion() {
+            0.0
+        } else {
+            let cycle = (seconds * 0.7).fract();
+            let wave = 1.0 - (2.0 * cycle - 1.0).abs();
+            (1.0 - width) * wave
+        };
+        div()
+            .absolute()
+            .h_full()
+            .w(relative(width))
+            .left(relative(left))
+            .rounded_full()
+            .bg(solid(look.accent))
+    };
+    let mut card = island(look)
+        .px(px(ROW_PAD))
+        .py(px(14.))
+        .flex()
+        .flex_col()
+        .gap(px(10.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .child(div().opacity(pulse).child(icon(
+                    Icon::Update,
+                    px(ICON),
+                    solid(look.accent_text),
+                )))
+                .child(
+                    div()
+                        .flex_1()
+                        .text_size(px(15.))
+                        .child(say("Downloading and installing…")),
+                ),
+        )
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(px(6.))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(control_fill(look))
+                .child(bar),
+        );
+    if total > 0 {
+        card = card.child(
+            div()
+                .text_size(px(13.))
+                .text_color(solid(look.palette.secondary))
+                .child(format!("{done} / {total}")),
+        );
+    }
     div()
         .flex()
         .flex_col()
@@ -1008,51 +1074,7 @@ fn progress_island(view: &Oobe, layout: Layout, done: u32, total: u32) -> Div {
             look,
             layout,
         ))
-        .child(
-            island(look)
-                .px(px(ROW_PAD))
-                .py(px(14.))
-                .flex()
-                .flex_col()
-                .gap(px(10.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(12.))
-                        .child(div().opacity(pulse).child(icon(
-                            Icon::Update,
-                            px(ICON),
-                            solid(look.accent_text),
-                        )))
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_size(px(15.))
-                                .child(say("Downloading and installing…")),
-                        ),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(6.))
-                        .rounded_full()
-                        .bg(control_fill(look))
-                        .child(
-                            div()
-                                .h_full()
-                                .w(relative(fraction))
-                                .rounded_full()
-                                .bg(solid(look.accent)),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(solid(look.palette.secondary))
-                        .child(format!("{done} / {total}")),
-                ),
-        )
+        .child(card)
 }
 
 fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyElement> {

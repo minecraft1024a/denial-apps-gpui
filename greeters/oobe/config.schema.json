@@ -13,7 +13,7 @@
     },
     "steps": {
       "type": "object",
-      "description": "Which steps the wizard shows, in order. An administrator can take a step out for a device that has none of what it needs (a phone with no Wi-Fi radio, an image with no package service).",
+      "description": "Which steps the wizard shows, in order. An administrator can take a step out for a device that has none of what it needs (a phone with no Wi-Fi radio, an image with no supported package manager).",
       "properties": {
         "welcome": {
           "type": "boolean",
@@ -33,7 +33,7 @@
         "updates": {
           "type": "boolean",
           "default": true,
-          "description": "Bring the installed packages up to date through org.denialwm.Packages1, by way of the OOBE system service. Skipped, not failed, where that service is not installed."
+          "description": "Bring the installed packages up to date with the distribution's package manager (pacman, apt-get, dnf, zypper, apk or xbps-install), run by the OOBE system service. Skipped, not failed, where none of them is available."
         },
         "account": {
           "type": "boolean",

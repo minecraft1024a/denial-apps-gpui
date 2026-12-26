@@ -2,11 +2,13 @@
 
 OOBE 的 root 系统服务：在系统总线（system bus）上导出
 `org.denialwm.Oobe1`（对象 `/org/denialwm/Oobe1`），替 `greeter` 用户完成它
-没有权限做的事——创建第一个本地用户、设置系统语言与时区、通过
-`org.denialwm.Packages1` 安装软件更新。
+没有权限做的事——创建第一个本地用户、设置系统语言与时区、调用发行版自己的包
+管理器安装软件更新。
 
 设计决定见
-[`docs/decisions/0003-oobe-vs-welcome.md`](../../docs/decisions/0003-oobe-vs-welcome.md)。
+[`docs/decisions/0003-oobe-vs-welcome.md`](../../docs/decisions/0003-oobe-vs-welcome.md)
+与 [`docs/decisions/0009-oobe-distro-package-managers.md`](../../docs/decisions/0009-oobe-distro-package-managers.md)
+（包更新后端）。
 协议常量、状态词与输入校验规则在共享 crate
 [`crates/denial-greeter-oobe-protocol`](../../crates/denial-greeter-oobe-protocol/) 中，OOBE 与服务
 共用同一份。
@@ -24,6 +26,9 @@ OOBE 的 root 系统服务：在系统总线（system bus）上导出
 - 进程调用使用绝对路径与参数数组，不经过 shell；密码只通过 `chpasswd` 的 stdin
   传入，不进入 argv、环境变量、日志或错误信息；失败时清理半成品账号
   （`userdel --remove`）。
+- 包更新使用固定绝对路径、固定非交互参数与环境变量，不经过 shell，不拼接任何来自
+  UI / 文件 / 网络的内容；stdin 关闭；失败只把包管理器最后一行非空输出清理为单行
+  摘要（限制 240 字符）作为 `failed <why>` 返回。
 - 不读取用户家目录，不保存任何凭据或状态；服务没有可配置项，不读取 `config.toml`（
   [`config.schema.json`](config.schema.json) 只声明版本化的空契约）。
 
@@ -34,17 +39,32 @@ OOBE 的 root 系统服务：在系统总线（system bus）上导出
 | `CreateUser` | `name, real_name, password, root_password, shell, groups` | `ok` / `taken` / `failed <why>`。`useradd --create-home --shell … --comment … --groups … -- <name>`；只加入系统上存在的组；`chpasswd` 通过 stdin 设新用户密码；`root_password` 非空时同一批写入 root 密码，为空则保持 root 锁定 |
 | `SetLocale` | `locale` | `ok` / `unavailable` / `failed <why>`；调用 `org.freedesktop.locale1.SetLocale(locale, true)` |
 | `SetTimezone` | `zone` | 同上；校验 zoneinfo 后调用 `org.freedesktop.timedate1.SetTimezone(zone, true)` |
-| `UpdatePackages` | 无 | 立即返回 `checking`，或已有更新时 `failed an update is already running`；进度由 `Progress` 信号报告 |
-| `Progress`（信号） | `status` | `progress <done> <total>`、`up-to-date`、`finished`、`unavailable`、`failed <why>` |
+| `UpdatePackages` | 无 | 立即返回 `checking`，或已有更新时 `failed an update is already running`；后台检测并运行发行版包管理器，进度由 `Progress` 信号报告 |
+| `Progress`（信号） | `status` | `progress <done> <total>`（`total == 0` 表示包管理器不报告总数）、`up-to-date`、`finished`、`unavailable`、`failed <why>` |
 
-更新流程：调用 `org.denialwm.Packages1` 的 `refresh()` → `plan("upgrade", [])` →
-若计划为空发 `up-to-date`；否则先订阅其 `Progress` / `Finished` 信号，再调用
-`apply("upgrade", [], plan)`，把 Packages 的进度映射为 `progress <current> <total>`，
-最后转发 `finished` 或 `failed <why>`。`org.denialwm.Packages1` 不存在时发
-`unavailable`，OOBE 的更新步骤据此跳过而不是失败。本服务以 root 身份调用
-Packages1，polkit 对 uid 0 直接授权，登录前不需要 polkit agent。
+### 包更新后端
 
-`failed` 的原因来自工具或 D-Bus 的错误文本，服务只转发不含密码的部分。
+`UpdatePackages` 不再调用 `org.denialwm.Packages1`，也不依赖 `denial-packages`：
+服务读取 `/etc/os-release` 的 `ID` / `ID_LIKE` 选择发行版家族，再在固定绝对路径中
+确认包管理器存在，然后运行固定命令（`LC_ALL=C`，关闭 stdin，不经过 shell）：
+
+| 发行版家族 | 包管理器 | 命令 | 进度 |
+| --- | --- | --- | --- |
+| Arch、Manjaro、EndeavourOS、CachyOS 等 | `pacman` | `pacman -Syu --noconfirm --color never` | 解析 `(n/m)` 计数 |
+| Debian、Ubuntu、Linux Mint、Pop!_OS 等 | `apt-get` | `apt-get update`，然后 `DEBIAN_FRONTEND=noninteractive apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade`（另设 `APT_LISTCHANGES_FRONTEND=none`、`NEEDRESTART_MODE=a`、`UCF_FORCE_CONFFOLD=1`） | 检测到升级工作时发 `progress 0 0` |
+| Fedora、RHEL、Rocky、AlmaLinux 等 | `dnf`（或 `dnf5`） | `dnf -y --refresh upgrade` | 检测到升级工作时发 `progress 0 0` |
+| openSUSE、SLES 等 | `zypper` | `zypper --non-interactive --gpg-auto-import-keys refresh`，然后 `zypper --non-interactive --auto-agree-with-licenses update` | 检测到升级工作时发 `progress 0 0` |
+| Alpine、postmarketOS | `apk` | `apk update`，然后 `apk upgrade --available` | 解析 `(n/m)` 计数 |
+| Void Linux | `xbps-install` | `xbps-install -S -u -y` | 检测到升级工作时发 `progress 0 0` |
+
+- 已知发行版缺少对应包管理器时返回 `unavailable`，不跨家族兜底；未知发行版或没有
+  `/etc/os-release` 时按固定优先级（pacman、apt-get、dnf、zypper、apk、
+  xbps-install）探测第一个存在的包管理器；都没有则返回 `unavailable`，OOBE 的
+  更新步骤据此跳过而不是失败。
+- 不需要 polkit：本服务已经是 root，且只接受 `greeter` 调用。Gentoo `emerge`、
+  NixOS 等特殊模型暂不支持，返回 `unavailable`。
+- `failed` 的原因来自包管理器最后一行非空输出的清理摘要（不含密码），不转发完整
+  日志；`Progress` 信号先发进度，最后发一个终态状态词。
 
 ## 模块
 
@@ -60,7 +80,7 @@ greeters/oobe-service/
 │   ├── lib.rs                          启动、root 检查、总线注册
 │   ├── bus.rs                          #[interface] 实现、调用方校验、locale/timedate 代理、信号
 │   ├── users.rs                        校验、useradd / chpasswd、组过滤（纯函数 + 系统调用）
-│   └── update.rs                       Packages1 的刷新 / 计划 / 应用与进度转发
+│   └── update.rs                       发行版检测、固定包管理器命令、输出解析与进度
 └── README.md
 ```
 
@@ -84,6 +104,7 @@ cargo test -p denial-oobe-service -p denial-greeter-oobe-protocol
 
 - 单元测试覆盖：协议状态词与进度解析、用户名 / 密码 / 组 / locale / 时区校验、
   `/etc/passwd` 与 `/etc/group` 解析、组过滤、`useradd` 参数与 `chpasswd` stdin
-  格式、systemd 缺失错误分类。
-- 未在测试中运行 `useradd` / `chpasswd` / 系统总线调用：它们会修改真实系统；集成
-  测试只在测试机 / VM 上经用户同意后进行，不修改当前会话。
+  格式、systemd 缺失错误分类；包更新的发行版检测、命令 / 环境构造、计数与不定进度
+  解析、刷新 / 升级失败、无可用包管理器等（用 fake runner）。
+- 未在测试中运行 `useradd` / `chpasswd` / 系统总线调用 / 任何包管理器：它们会修改
+  真实系统；集成测试只在测试机 / VM 上经用户同意后进行，不修改当前会话。

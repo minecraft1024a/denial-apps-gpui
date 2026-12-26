@@ -255,7 +255,7 @@ impl Accounts for Service {
             if !terminal {
                 let _ = report
                     .send(Update::Failed(
-                        "the package service stopped before it finished".into(),
+                        "the OOBE service stopped before the update finished".into(),
                     ))
                     .await;
             }
@@ -312,6 +312,10 @@ mod tests {
         assert_eq!(
             update_from("progress 1 4"),
             Some(Update::Progress { done: 1, total: 4 })
+        );
+        assert_eq!(
+            update_from("progress 0 0"),
+            Some(Update::Progress { done: 0, total: 0 })
         );
         assert_eq!(update_from("nonsense"), None);
     }

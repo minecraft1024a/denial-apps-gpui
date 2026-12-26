@@ -971,19 +971,9 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "denial-greeter-oobe-protocol",
- "denial-packages",
  "futures-lite",
  "libc",
  "log",
- "zbus 5.19.0",
-]
-
-[[package]]
-name = "denial-packages"
-version = "0.1.0"
-source = "git+https://github.com/denialwm/denial-apps.git?rev=1a91d9e3749c487d2a04b1e8fa43e889bb9f244f#1a91d9e3749c487d2a04b1e8fa43e889bb9f244f"
-dependencies = [
- "serde",
  "zbus 5.19.0",
 ]
 

@@ -131,9 +131,10 @@ impl Service {
         Ok(systemd_answer(answer))
     }
 
-    /// Starts `org.denialwm.Packages1`'s upgrade. Answers `checking` at
-    /// once; `Progress` reports `progress <done> <total>`, then
-    /// `up-to-date`, `finished`, `unavailable` or `failed <why>`.
+    /// Starts the distribution's package manager upgrade. Answers
+    /// `checking` at once; `Progress` reports `progress <done> <total>`
+    /// (`total` 0 when the manager reports no count), then `up-to-date`,
+    /// `finished`, `unavailable` or `failed <why>`.
     async fn update_packages(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -147,9 +148,7 @@ impl Service {
         let busy = self.busy.clone();
         let spawned = std::thread::Builder::new()
             .name("oobe-update".into())
-            .spawn(move || {
-                futures_lite::future::block_on(crate::update::run(connection, busy));
-            });
+            .spawn(move || crate::update::run(connection, busy));
         if let Err(error) = spawned {
             self.busy.store(false, Ordering::SeqCst);
             return Ok(said::failed(format!("could not start the update: {error}")));

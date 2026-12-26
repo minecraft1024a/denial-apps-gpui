@@ -92,7 +92,7 @@ pub enum Update {
     UpToDate,
     /// Everything updated.
     Finished,
-    /// The package service is not installed: skipped, not failed.
+    /// No supported package manager was found: skipped, not failed.
     Unavailable,
     /// The update started and failed.
     Failed(String),

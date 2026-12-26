@@ -48,8 +48,7 @@ Denial、`denialwm/denial-apps`、`denialwm/gpui`。
 | 文案 | `say()` |
 
 其他共享库（需要时再引入，固定 commit）：`denial-wallpaper`（壁纸设置）、
-`denial-packages`（包管理服务代理）、`denial-contacts`（联系人）、`denial-clock`
-（闹钟 / 时区）。
+`denial-contacts`（联系人）、`denial-clock`（闹钟 / 时区）。
 
 ### 1.4 依赖方式
 
@@ -174,7 +173,7 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | 锁屏 / 解锁 / 认证 | Denial shell + `deniald`（`--start-locked`、`denial-pin` PAM） | 登录后的认证由桌面负责；greeter 只处理登录前的 greetd 认证 |
 | 启动器 / 通知中心 / 快速设置 / 锁屏 | Denial shell（Flutter） | 本仓库不替换 shell；需要改 shell 属于 Denial 插件 / 上游 |
 | 插件管理 | `denial-plugin-manager` / `denial-plugins` | 不重写 |
-| 壁纸 / 包管理 / 联系人 / 时钟等数据 | `denial-wallpaper`、`denial-packages`、`denial-contacts`、`denial-clock` | 需要时固定 commit 复用共享库，不重写 D-Bus 代理与数据模型 |
+| 壁纸 / 联系人 / 时钟等数据 | `denial-wallpaper`、`denial-contacts`、`denial-clock` | 需要时固定 commit 复用共享库，不重写 D-Bus 代理与数据模型 |
 
 ## 11. 登录管理器（greeter）可复用的部分
 
@@ -187,8 +186,8 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | 主题与 UI | `denial-look` + `denial-look-gpui` | 无用户设置时用默认调色板 / 系统级 Denial 默认值；同样的 Islands 材料与控件 |
 | 文本输入 | `denial_look_gpui::input` | 走 GPUI fork 的 text-input-v3 / IME |
 | 合成器宿主与软键盘 | **上游未提供登录前方案**；OOBE 内置 GPUI OSK（ADR-0008） | 合成器宿主由 ADR-0001 决定；登录管理器仍须复用已有 OSK，不得直接新写一套键盘；OOBE 的例外见 ADR-0008 |
-| OOBE 特权操作 | 本仓库 `greeters/oobe-service/`（`org.denialwm.Oobe1`） | 只接受 `greeter` 用户；创建首个用户、locale / timezone、转发 `org.denialwm.Packages1` 更新；状态词与校验来自 `crates/denial-greeter-oobe-protocol`（ADR-0003） |
-| 包更新 | `denial-packages` 共享库（`Packages1Proxy`、`Plan`） | 仅由 OOBE 系统服务使用；不重写 `org.denialwm.Packages1` 代理或计划类型 |
+| OOBE 特权操作 | 本仓库 `greeters/oobe-service/`（`org.denialwm.Oobe1`） | 只接受 `greeter` 用户；创建首个用户、locale / timezone、运行发行版包管理器更新；状态词与校验来自 `crates/denial-greeter-oobe-protocol`（ADR-0003） |
+| 包更新 | 各发行版包管理器（`pacman` / `apt-get` / `dnf` / `zypper` / `apk` / `xbps-install`） | 仅由 OOBE 系统服务以 root 调用固定非交互命令，不经过 shell；不依赖 `org.denialwm.Packages1` 或 `denial-packages`（ADR-0009） |
 
 ## 12. 什么不属于本仓库
 
@@ -214,7 +213,7 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 
 | 依赖 | 位置 | 版本 / commit | 用途 | 许可 |
 | --- | --- | --- | --- | --- |
-| `zbus` | workspace（`greeters/oobe`、`greeters/oobe-service`） | `5.19` | 系统总线客户端 / 服务（OOBE 服务、Wi-Fi、systemd locale / timezone）；`denial-packages` 已使用同一版本 | MIT |
+| `zbus` | workspace（`greeters/oobe`、`greeters/oobe-service`） | `5.19` | 系统总线客户端 / 服务（OOBE 服务、Wi-Fi、systemd locale / timezone） | MIT |
 | `toml` | workspace（`greeters/oobe`） | `0.9` | 解析管理员维护的系统配置 `config.toml` | MIT OR Apache-2.0 |
 | `futures-lite` | workspace（两个组件） | `2.6` | 异步 future / stream 组合 | Apache-2.0 OR MIT |
 | `async-channel` | workspace（两个组件） | `2.5` | 后台任务与 UI 之间的事件通道 | Apache-2.0 OR MIT |

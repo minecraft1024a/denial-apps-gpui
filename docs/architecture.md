@@ -146,9 +146,10 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
   `SetTimezone` / `UpdatePackages` 与 `Progress` 信号，状态词与输入校验在共享 crate
   `crates/denial-greeter-oobe-protocol/`。密码只在内存与 D-Bus 消息中，服务经
   `chpasswd` 的 stdin 写入，不进入 argv / 日志。
-- Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`）；更新经服务
-  转发给 `org.denialwm.Packages1`（`refresh` / `plan("upgrade")` / `apply`），该服务
-  不存在时更新步骤跳过而不是失败。
+- Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`）；更新由服务
+  读取 `/etc/os-release`，直接运行发行版包管理器（pacman / apt-get / dnf / zypper /
+  apk / xbps-install）的固定非交互命令，不经过 shell；没有受支持的包管理器时返回
+  `unavailable`，更新步骤跳过而不是失败（ADR-0009）。
 - 与 Denial Welcome 并存、不重叠（ADR-0003）；登录前合成器宿主仍待 ADR-0001。
 - 内置 GPUI 软键盘（ADR-0008）：字段聚焦时从窗口底部滑入，覆盖 ASCII / 数字 / 符号
   与 Shift / Backspace / Enter / 符号层，没有中文 IME；不依赖宿主提供 OSK，并把

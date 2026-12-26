@@ -174,8 +174,8 @@ pub static CHINESE: &[(&str, &str)] = &[
     ("Everything is up to date", "已是最新"),
     ("Updates installed", "更新已安装"),
     (
-        "The package service is not installed, so there is nothing to update here.",
-        "未安装软件包服务，此处无可更新内容。",
+        "No supported package manager was found, so there is nothing to update here.",
+        "未找到受支持的包管理器，此处无可更新内容。",
     ),
     ("The update failed", "更新失败"),
     // Account.

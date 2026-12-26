@@ -46,7 +46,7 @@
   清零、崩溃转储 / 日志安全、最低 greetd 版本）。
 - `0003-oobe-vs-welcome.md`：已决定，见 [0003-oobe-vs-welcome.md](0003-oobe-vs-welcome.md)
   ——OOBE 是 greetd greeter，与 Welcome 并存不重叠；特权操作走 `org.denialwm.Oobe1`
-  系统服务。
+  系统服务；包更新后端已由 0009 取代。
 - `0004-control-panels-scope.md`：控制面板的范围及与 Denial Settings 的边界（哪些
   面板做在本仓库、哪些应提交到 `denial-apps/apps/settings` 上游）。
 - `0005-config-schema-toolchain.md`：配置 schema 格式、`build.rs` 生成 Rust 类型
@@ -58,3 +58,8 @@
 - `0008-oobe-builtin-osk.md`：已决定，见 [0008-oobe-builtin-osk.md](0008-oobe-builtin-osk.md)
   ——OOBE 内置 GPUI 软键盘（照 Denial 软键盘实现，仅 ASCII / 数字 / 符号，无中文
   IME），作为“禁止内嵌 OSK”规则的例外；不再依赖宿主提供 text-input-v3 OSK。
+- `0009-oobe-distro-package-managers.md`：已决定，见
+  [0009-oobe-distro-package-managers.md](0009-oobe-distro-package-managers.md)
+  ——OOBE 更新由系统服务直接调用各发行版的包管理器（pacman / apt-get / dnf /
+  zypper / apk / xbps-install），彻底移除对 `org.denialwm.Packages1` 与
+  `denial-packages` 的依赖。

@@ -23,4 +23,4 @@
 | 组件 | 用途 | 状态 |
 | --- | --- | --- |
 | [`oobe/`](oobe/README.md)（`denial-oobe`） | 首次启动向导（OOBE）：greetd greeter，以 `greeter` 用户运行；语言与时区、Wi-Fi、更新、创建首个账号并启动会话 | 已实现（已做触控适配并内置 GPUI OSK（ADR-0008，仅 ASCII / 数字 / 符号）；未实际上机、未做视觉验证；移植说明见其 README） |
-| [`oobe-service/`](oobe-service/README.md)（`denial-oobe-service`） | OOBE 的 root 系统服务 `org.denialwm.Oobe1`：创建用户、设置系统语言 / 时区、转发 `org.denialwm.Packages1` 更新；只接受 `greeter` 用户调用 | 已实现（未实际上机） |
+| [`oobe-service/`](oobe-service/README.md)（`denial-oobe-service`） | OOBE 的 root 系统服务 `org.denialwm.Oobe1`：创建用户、设置系统语言 / 时区、调用发行版包管理器更新（pacman / apt-get / dnf / zypper / apk / xbps-install）；只接受 `greeter` 用户调用 | 已实现（未实际上机） |

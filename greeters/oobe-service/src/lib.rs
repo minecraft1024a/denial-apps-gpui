@@ -10,8 +10,8 @@
 //!   password only on stdin), filter groups that exist.
 //! - [`bus`]: the D-Bus interface, the greeter-only check, the systemd
 //!   locale / time zone calls.
-//! - [`update`]: forward the upgrade to `org.denialwm.Packages1` and
-//!   report its progress.
+//! - [`update`]: detect the distribution's package manager, run its
+//!   fixed non-interactive upgrade, and report its progress.
 //!
 //! There is no configuration: the protocol and the wizard's system config
 //! decide everything this service does.

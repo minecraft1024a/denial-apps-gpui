@@ -36,7 +36,7 @@ fn main() {
                 "Usage: denial-oobe-service\n\n\
                  Root D-Bus service org.denialwm.Oobe1 for Denial's first-start wizard. Run by \
                  systemd on the system bus; it creates the first user, sets the system locale \
-                 and time zone, and asks org.denialwm.Packages1 to upgrade the packages."
+                 and time zone, and upgrades the system with the distribution's package manager."
             );
             return;
         }
