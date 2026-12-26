@@ -20,12 +20,13 @@ use denial_look_gpui::{
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, MouseButton, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, list, prelude::*, px, relative,
 };
 
 use crate::app::flow::{Step, Updates};
 use crate::app::greeting::SATELLITES;
 use crate::app::osk::{self, Control, Field, Key, OskMetrics, Shift};
+use crate::app::update_log;
 use crate::app::{Back, Oobe};
 use crate::platform::Network;
 use crate::ui::words::{fill, say};
@@ -895,12 +896,14 @@ fn network_row(
 
 fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
     let look = &view.look;
+    if let Updates::Progress { done, total } = &view.flow.updates {
+        let card = progress_card(view, *done, *total);
+        return updates_page(view, layout, card, None, cx);
+    }
     let (line, fault): (&'static str, Option<String>) = match &view.flow.updates {
         Updates::Idle => ("Update the system now, or skip and do it later.", None),
         Updates::Checking => ("Checking…", None),
-        Updates::Progress { done, total } => {
-            return progress_island(view, layout, *done, *total);
-        }
+        Updates::Progress { .. } => unreachable!("progress returned above"),
         Updates::UpToDate => ("Everything is up to date", None),
         Updates::Finished => ("Updates installed", None),
         Updates::Unavailable => (
@@ -970,7 +973,18 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
             .child(line_row(true))
             .children(action.map(|action| action.flex_none()))
     };
-    div()
+    updates_page(view, layout, status, fault, cx)
+}
+
+fn updates_page(
+    view: &Oobe,
+    layout: Layout,
+    card: Div,
+    fault: Option<String>,
+    cx: &mut Context<Oobe>,
+) -> Div {
+    let look = &view.look;
+    let mut page = div()
         .flex()
         .flex_col()
         .gap(px(ISLAND_GAP))
@@ -981,11 +995,17 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
             look,
             layout,
         ))
-        .child(status)
-        .children(fault.map(|why| notice(look, why)))
+        .child(card);
+    if let Some(why) = fault {
+        page = page.child(notice(look, why));
+    }
+    if !view.flow.update_log.is_empty() {
+        page = page.child(update_log_island(view, layout, cx));
+    }
+    page
 }
 
-fn progress_island(view: &Oobe, layout: Layout, done: u32, total: u32) -> Div {
+fn progress_card(view: &Oobe, done: u32, total: u32) -> Div {
     let look = &view.look;
     let seconds = view
         .now
@@ -1063,18 +1083,98 @@ fn progress_island(view: &Oobe, layout: Layout, done: u32, total: u32) -> Div {
                 .child(format!("{done} / {total}")),
         );
     }
-    div()
+    card
+}
+
+/// The updates step's collapsible command-output box: the fixed commands
+/// and the package manager's cleaned lines, in a virtualized list so a
+/// long upgrade does not lay out every line.
+fn update_log_island(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
+    let look = &view.look;
+    let open = view.flow.update_log.open;
+    let hover = control_fill(look);
+    let pressed = color(look.palette.foreground, PRESSED_FILL);
+    let header = div()
+        .id("update-log-toggle")
+        .w_full()
+        .h(px(if layout.compact { TOUCH } else { 44.0 }))
+        .px(px(ROW_PAD))
+        .flex()
+        .items_center()
+        .gap(px(10.))
+        .rounded(px(look.group_radius()))
+        .child(icon(Icon::Code, px(18.), solid(look.accent_text)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(15.))
+                .font_weight(FontWeight::MEDIUM)
+                .child(say("Command output")),
+        )
+        .child(
+            div()
+                .text_size(px(13.))
+                .text_color(solid(look.palette.secondary))
+                .child(say(if open { "Hide" } else { "Show" })),
+        )
+        .child(icon(
+            if open {
+                Icon::ChevronUp
+            } else {
+                Icon::ChevronDown
+            },
+            px(18.),
+            solid(look.palette.secondary),
+        ))
+        .when(!layout.compact, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hover))
+        })
+        .active(move |s| s.bg(pressed))
+        .on_click(cx.listener(|view, _, _, cx| view.toggle_update_log(cx)));
+    let mut card = island(look)
         .flex()
         .flex_col()
-        .gap(px(ISLAND_GAP))
-        .child(intro(
-            "Updates",
-            "Bring the installed packages up to date before you start. This can take a while on \
-             a fresh device.",
-            look,
-            layout,
-        ))
-        .child(card)
+        .overflow_hidden()
+        .child(header);
+    if open {
+        let body = div()
+            .mx(px(ROW_PAD))
+            .mb(px(ROW_PAD))
+            .h(px(if layout.compact { 150.0 } else { 190.0 }))
+            .rounded(control_radius(look))
+            .bg(control_fill(look))
+            .overflow_hidden()
+            .child(
+                list(
+                    view.update_log_list.clone(),
+                    cx.processor(|view, ix, _window, _cx| {
+                        let look = &view.look;
+                        let line = view.flow.update_log.line(ix).unwrap_or("");
+                        let ink = if line.starts_with("$ ") {
+                            solid(look.accent_text)
+                        } else {
+                            solid(look.palette.secondary)
+                        };
+                        div()
+                            .h(px(update_log::ROW_HEIGHT))
+                            .w_full()
+                            .flex()
+                            .items_center()
+                            .px(px(10.))
+                            .font_family(view.mono_font.clone())
+                            .text_size(px(12.))
+                            .text_color(ink)
+                            .truncate()
+                            .child(SharedString::from(line.to_owned()))
+                            .into_any_element()
+                    }),
+                )
+                .size_full(),
+            );
+        card = card.child(body);
+    }
+    card
 }
 
 fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyElement> {

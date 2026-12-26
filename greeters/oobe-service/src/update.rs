@@ -7,9 +7,11 @@
 //!
 //! Where the manager reports a package count (`pacman`, `apk`), progress is
 //! `progress <done> <total>`. The others do not report a total, so progress
-//! is `progress 0 0` and the wizard shows an indeterminate bar. A machine
-//! with none of the supported managers answers `unavailable`: the wizard
-//! skips the step rather than failing.
+//! is `progress 0 0` and the wizard shows an indeterminate bar. Every line
+//! of output (and the fixed command before each step) is also sent as
+//! `output <line>`, cleaned and bounded, for the wizard's command-output
+//! box. A machine with none of the supported managers answers
+//! `unavailable`: the wizard skips the step rather than failing.
 
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
@@ -17,10 +19,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 
-use denial_greeter_oobe_protocol::said;
+use denial_greeter_oobe_protocol::{said, terminal_line};
 use zbus::Connection;
 
 use crate::bus::emit_progress;
+
+/// The most characters one output line may carry to the wizard.
+const LOG_LINE_CHARS: usize = 500;
 
 const C_ENV: &[(&str, &str)] = &[("LC_ALL", "C")];
 
@@ -200,6 +205,18 @@ struct Invocation {
     env: &'static [(&'static str, &'static str)],
 }
 
+impl Invocation {
+    /// How the command reads in the wizard's output box. It is fixed, so
+    /// showing it leaks nothing and helps the user see what is running.
+    fn command_line(&self) -> String {
+        if self.args.is_empty() {
+            basename(self.program).to_owned()
+        } else {
+            format!("{} {}", basename(self.program), self.args.join(" "))
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Step {
     phase: Phase,
@@ -303,16 +320,7 @@ fn basename(path: &str) -> &str {
 
 /// A failure line for the wizard: one line, no control characters, bounded.
 fn summarize(line: &str) -> String {
-    let cleaned: String = line
-        .chars()
-        .map(|character| {
-            if character.is_control() {
-                ' '
-            } else {
-                character
-            }
-        })
-        .collect();
+    let cleaned = terminal_line(line, 1024);
     let joined = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
     const MAX: usize = 240;
     if joined.chars().count() <= MAX {
@@ -547,8 +555,17 @@ fn run_manager<R: Runner>(
     for step in manager.steps() {
         let upgrade_step = step.phase == Phase::Upgrade;
         let mut seen = Observed::default();
+        report(&said::output(&format!(
+            "$ {}",
+            step.invocation.command_line()
+        )));
         let result = runner.run(&step.invocation, &mut |line| {
-            let progress = observe(kind, line, &mut seen);
+            let cleaned = terminal_line(line, LOG_LINE_CHARS);
+            if cleaned.is_empty() {
+                return;
+            }
+            let progress = observe(kind, &cleaned, &mut seen);
+            report(&said::output(&cleaned));
             if !upgrade_step {
                 return;
             }
@@ -823,7 +840,7 @@ mod tests {
     fn failure_lines_are_bounded_and_clean() {
         assert_eq!(
             summarize("  E: failed\x1b[31m to fetch\n"),
-            "E: failed [31m to fetch"
+            "E: failed to fetch"
         );
         let long = "x".repeat(300);
         let short = summarize(&long);
@@ -872,6 +889,20 @@ mod tests {
         (status, statuses)
     }
 
+    fn progress_of(statuses: &[String]) -> Vec<(u32, u32)> {
+        statuses
+            .iter()
+            .filter_map(|status| said::numbers(status))
+            .collect()
+    }
+
+    fn outputs_of(statuses: &[String]) -> Vec<&str> {
+        statuses
+            .iter()
+            .filter_map(|status| said::output_line(status))
+            .collect()
+    }
+
     #[test]
     fn pacman_reports_its_package_counts() {
         let mut runner = FakeRunner::new([Ok(vec![
@@ -882,7 +913,16 @@ mod tests {
         let (status, statuses) =
             run_report(Some(manager(Kind::Pacman, "/usr/bin/pacman")), &mut runner);
         assert_eq!(status, said::FINISHED);
-        assert_eq!(statuses, vec![said::progress(1, 2), said::progress(2, 2)]);
+        assert_eq!(progress_of(&statuses), vec![(1, 2), (2, 2)]);
+        assert_eq!(
+            outputs_of(&statuses),
+            vec![
+                "$ pacman -Syu --noconfirm --color never",
+                ":: Starting full system upgrade...",
+                "( 1/2) upgrading bash",
+                "( 2/2) upgrading coreutils",
+            ]
+        );
         assert_eq!(runner.calls.len(), 1);
     }
 
@@ -895,7 +935,15 @@ mod tests {
         let (status, statuses) =
             run_report(Some(manager(Kind::Pacman, "/usr/bin/pacman")), &mut runner);
         assert_eq!(status, said::UP_TO_DATE);
-        assert!(statuses.is_empty());
+        assert!(progress_of(&statuses).is_empty());
+        assert_eq!(
+            outputs_of(&statuses),
+            vec![
+                "$ pacman -Syu --noconfirm --color never",
+                ":: Starting full system upgrade...",
+                " there is nothing to do",
+            ]
+        );
     }
 
     #[test]
@@ -911,7 +959,15 @@ mod tests {
         let (status, statuses) =
             run_report(Some(manager(Kind::Apt, "/usr/bin/apt-get")), &mut runner);
         assert_eq!(status, said::FINISHED);
-        assert_eq!(statuses, vec![said::progress(0, 0)]);
+        assert_eq!(progress_of(&statuses), vec![(0, 0)]);
+        let outputs = outputs_of(&statuses);
+        assert_eq!(outputs[0], "$ apt-get update");
+        assert!(outputs.contains(&"Hit:1 http://deb.debian.org stable InRelease"));
+        assert!(outputs.contains(&"The following packages will be upgraded:"));
+        assert!(outputs.contains(&"Setting up bash (5.2)"));
+        assert!(outputs.contains(
+            &"$ apt-get -y -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold full-upgrade"
+        ));
         assert_eq!(runner.calls.len(), 2);
         assert_eq!(runner.calls[0].args, &["update"][..]);
         assert_eq!(runner.calls[1].args[0], "-y");
@@ -930,7 +986,11 @@ mod tests {
         let (status, statuses) =
             run_report(Some(manager(Kind::Apt, "/usr/bin/apt-get")), &mut runner);
         assert_eq!(status, said::UP_TO_DATE);
-        assert!(statuses.is_empty());
+        assert!(progress_of(&statuses).is_empty());
+        assert!(
+            outputs_of(&statuses)
+                .contains(&"0 upgraded, 0 newly installed, 0 to remove and 0 not upgraded.")
+        );
     }
 
     #[test]
@@ -942,7 +1002,8 @@ mod tests {
             status,
             said::failed("Temporary failure resolving 'deb.debian.org'")
         );
-        assert!(statuses.is_empty());
+        assert!(progress_of(&statuses).is_empty());
+        assert_eq!(outputs_of(&statuses), vec!["$ apt-get update"]);
         assert_eq!(runner.calls.len(), 1);
     }
 
@@ -952,7 +1013,8 @@ mod tests {
         let (status, statuses) =
             run_report(Some(manager(Kind::Apt, "/usr/bin/apt-get")), &mut runner);
         assert_eq!(status, said::failed("E: Unable to fetch some archives"));
-        assert!(statuses.is_empty());
+        assert!(progress_of(&statuses).is_empty());
+        assert_eq!(outputs_of(&statuses).len(), 2, "one command line per step");
         assert_eq!(runner.calls.len(), 2);
     }
 

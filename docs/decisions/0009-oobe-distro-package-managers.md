@@ -53,8 +53,12 @@ polkit agent 的问题对它不适用。用户要求彻底去掉对 `org.denialw
   `total == 0` 表示包管理器不报告总数：pacman / apk 解析 `(n/m)` 报告真实计数，
   apt / dnf / zypper / xbps 在检测到实际升级工作时报告 `progress 0 0`，OOBE 显示
   不定进度条。
-- 失败只把包管理器最后一行非空输出（去掉控制字符、限制长度）作为 `failed <why>`
-  返回；不转发完整日志。
+- 每个步骤开始前发一条 `output $ <命令>`，并把包管理器 stdout / stderr 的每一行
+  去掉 ANSI 转义与控制字符、限制 500 字符后以 `output <line>` 流式发给向导。OOBE
+  的更新步骤提供可展开 / 收起的“命令输出”框，用 GPUI `list` 虚拟化显示最近 1000 行，
+  新行自动跟随到底部。
+- 失败仍只把包管理器最后一行非空输出（去掉控制字符、限制长度 240 字符）作为
+  `failed <why>` 返回；`failed` 不重复完整日志。
 - 不支持 Gentoo `emerge`、NixOS 等特殊模型；这些系统上更新步骤显示不可用并可跳过，
   需要时再按 ADR 增加后端。
 
@@ -63,16 +67,18 @@ polkit agent 的问题对它不适用。用户要求彻底去掉对 `org.denialw
 - 依赖：根 `Cargo.toml` 与 `greeters/oobe-service/Cargo.toml` 移除
   `denial-packages`；`denial-look` / `denial-look-gpui` 仍按基线复用，GPUI 基线不变。
 - 协议：`crates/denial-greeter-oobe-protocol` 的 `progress` 文档明确 `total = 0`
-  的含义；状态词与校验规则不变。
+  的含义，新增 `output <line>` 与 `terminal_line` 清理函数；状态词与校验规则不变。
 - 服务：`greeters/oobe-service/src/update.rs` 重写为“发行版检测 + 固定命令 + 输出
-  解析 + 进程运行器”；`bus.rs` 的 `UpdatePackages` 不再依赖 D-Bus 转发。
+  解析 / 清理 + 进程运行器”；`bus.rs` 的 `UpdatePackages` 不再依赖 D-Bus 转发。
 - OOBE：更新步骤在 `total == 0` 时显示不定进度条、不显示 `done / total`；
-  “不可用”文案改为“未找到受支持的包管理器”。
+  “不可用”文案改为“未找到受支持的包管理器”；新增 `UpdateLog` 与可折叠的命令
+  输出框。
 - 文档：更新 ADR-0003 的更新后端说明、`docs/architecture.md`、`docs/reuse.md`、
   `greeters/README.md`、`greeters/oobe/README.md`、
   `greeters/oobe-service/README.md` 与两个 `config.schema.json` 的描述。
-- 测试：发行版检测、命令构造、进度解析、失败摘要、刷新/升级失败、不可用等都在
-  `update.rs` 用 fake runner 单测；不在测试中真正运行任何包管理器。
+- 测试：发行版检测、命令构造、进度解析、输出清理与截断、失败摘要、刷新/升级失败、
+  不可用等都在 `update.rs` 用 fake runner 单测；OOBE 单测覆盖日志缓冲、`output`
+  状态解析与 Flow 路由；不在测试中真正运行任何包管理器。
 - 风险：各发行版包管理器的实际输出格式与非交互行为尚未在真机 / VM 上逐一验证；
   更新过程没有取消接口（与之前一致）；包管理器锁或网络失败会作为 `failed` 显示，
   用户可重试或跳过。

@@ -16,6 +16,7 @@
 
 use std::borrow::Cow;
 
+use crate::app::update_log::{Push, UpdateLog};
 use crate::platform::{Created, JoinFault, NewUser, Set, Update};
 
 /// A step, by name.
@@ -199,6 +200,8 @@ impl Updates {
         let next = match update {
             Update::Checking => Updates::Checking,
             Update::Progress { done, total } => Updates::Progress { done, total },
+            // Output lines go to the log, not to the step's status.
+            Update::Output(_) => return false,
             Update::UpToDate => Updates::UpToDate,
             Update::Finished => Updates::Finished,
             Update::Unavailable => Updates::Unavailable,
@@ -332,6 +335,8 @@ pub struct Flow {
     pub language: LanguageChoice,
     pub wifi: WifiChoice,
     pub updates: Updates,
+    /// The package manager's output and whether its box is open.
+    pub update_log: UpdateLog,
     pub account: Account,
     /// What the language step's last `set` said, in words, when it failed.
     pub language_fault: Option<String>,
@@ -382,6 +387,7 @@ impl Flow {
             language: LanguageChoice::default(),
             wifi: WifiChoice::default(),
             updates: Updates::default(),
+            update_log: UpdateLog::default(),
             account: Account::default(),
             language_fault: None,
             starting: false,
@@ -568,6 +574,10 @@ impl Flow {
                 Change::Content
             }
             Event::Set { which, result } => self.language_failed(which, result),
+            Event::Update(Update::Output(line)) => match self.update_log.push(&line) {
+                Push::Ignored => Change::Nothing,
+                Push::Added | Push::Trimmed => Change::Content,
+            },
             Event::Update(update) => {
                 if self.updates.take(update) {
                     Change::Content
@@ -850,6 +860,25 @@ mod tests {
         flow.apply(Event::Update(Update::Failed("disk".into())));
         assert_eq!(flow.updates, Updates::Failed("disk".into()));
         assert!(flow.updates.done());
+    }
+
+    #[test]
+    fn update_output_goes_to_the_log_without_changing_the_status() {
+        let mut flow = all();
+        flow.apply(Event::Update(Update::Progress { done: 1, total: 4 }));
+        assert_eq!(
+            flow.apply(Event::Update(Update::Output(
+                "( 1/4) upgrading bash".into()
+            ))),
+            Change::Content
+        );
+        assert_eq!(flow.update_log.len(), 1);
+        assert_eq!(flow.update_log.line(0), Some("( 1/4) upgrading bash"));
+        assert_eq!(flow.updates, Updates::Progress { done: 1, total: 4 });
+        assert_eq!(
+            flow.apply(Event::Update(Update::Output("".into()))),
+            Change::Nothing
+        );
     }
 
     #[test]

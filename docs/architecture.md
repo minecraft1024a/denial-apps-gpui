@@ -149,7 +149,8 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
 - Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`）；更新由服务
   读取 `/etc/os-release`，直接运行发行版包管理器（pacman / apt-get / dnf / zypper /
   apk / xbps-install）的固定非交互命令，不经过 shell；没有受支持的包管理器时返回
-  `unavailable`，更新步骤跳过而不是失败（ADR-0009）。
+  `unavailable`，更新步骤跳过而不是失败（ADR-0009）。更新输出以 `output <line>`
+  经 `Progress` 信号流式发回，OOBE 更新步骤的可折叠“命令输出”框用虚拟列表显示。
 - 与 Denial Welcome 并存、不重叠（ADR-0003）；登录前合成器宿主仍待 ADR-0001。
 - 内置 GPUI 软键盘（ADR-0008）：字段聚焦时从窗口底部滑入，覆盖 ASCII / 数字 / 符号
   与 Shift / Backspace / Enter / 符号层，没有中文 IME；不依赖宿主提供 OSK，并把

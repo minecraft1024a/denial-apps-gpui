@@ -42,7 +42,8 @@ trait Oobe1 {
     /// Starts the update; how it goes comes on the `Progress` signal.
     fn update_packages(&self) -> zbus::Result<String>;
 
-    /// A status word, or `progress <done> <total>`, or `failed <why>`.
+    /// A status word, `progress <done> <total>`, `output <line>`, or
+    /// `failed <why>`.
     #[zbus(signal)]
     fn progress(&self, status: String) -> zbus::Result<()>;
 }
@@ -135,6 +136,7 @@ pub fn update_from(status: &str) -> Option<Update> {
             let (done, total) = said::numbers(s)?;
             Update::Progress { done, total }
         }
+        s if said::output_line(s).is_some() => Update::Output(said::output_line(s)?.to_owned()),
         _ => return None,
     })
 }
@@ -297,6 +299,16 @@ mod tests {
         assert_eq!(said::numbers(said::CHECKING), None);
         assert_eq!(said::numbers("progress 3"), None);
         assert_eq!(said::numbers("progress a b"), None);
+    }
+
+    #[test]
+    fn output_lines_become_output_updates() {
+        assert_eq!(
+            update_from(&said::output("Hit:1 http://deb.debian.org")),
+            Some(Update::Output("Hit:1 http://deb.debian.org".into()))
+        );
+        assert_eq!(update_from("output "), None);
+        assert_eq!(update_from(said::CHECKING), Some(Update::Checking));
     }
 
     #[test]

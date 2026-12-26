@@ -27,7 +27,8 @@ OOBE 的 root 系统服务：在系统总线（system bus）上导出
   传入，不进入 argv、环境变量、日志或错误信息；失败时清理半成品账号
   （`userdel --remove`）。
 - 包更新使用固定绝对路径、固定非交互参数与环境变量，不经过 shell，不拼接任何来自
-  UI / 文件 / 网络的内容；stdin 关闭；失败只把包管理器最后一行非空输出清理为单行
+  UI / 文件 / 网络的内容；stdin 关闭；每行输出去掉 ANSI 转义与控制字符、限制 500
+  字符后以 `output <line>` 发给向导；失败仍只把包管理器最后一行非空输出清理为单行
   摘要（限制 240 字符）作为 `failed <why>` 返回。
 - 不读取用户家目录，不保存任何凭据或状态；服务没有可配置项，不读取 `config.toml`（
   [`config.schema.json`](config.schema.json) 只声明版本化的空契约）。
@@ -40,7 +41,7 @@ OOBE 的 root 系统服务：在系统总线（system bus）上导出
 | `SetLocale` | `locale` | `ok` / `unavailable` / `failed <why>`；调用 `org.freedesktop.locale1.SetLocale(locale, true)` |
 | `SetTimezone` | `zone` | 同上；校验 zoneinfo 后调用 `org.freedesktop.timedate1.SetTimezone(zone, true)` |
 | `UpdatePackages` | 无 | 立即返回 `checking`，或已有更新时 `failed an update is already running`；后台检测并运行发行版包管理器，进度由 `Progress` 信号报告 |
-| `Progress`（信号） | `status` | `progress <done> <total>`（`total == 0` 表示包管理器不报告总数）、`up-to-date`、`finished`、`unavailable`、`failed <why>` |
+| `Progress`（信号） | `status` | `progress <done> <total>`（`total == 0` 表示包管理器不报告总数）、`output <line>`（清理后的命令或包管理器输出行，供向导的命令输出框显示）、`up-to-date`、`finished`、`unavailable`、`failed <why>` |
 
 ### 包更新后端
 
@@ -63,8 +64,9 @@ OOBE 的 root 系统服务：在系统总线（system bus）上导出
   更新步骤据此跳过而不是失败。
 - 不需要 polkit：本服务已经是 root，且只接受 `greeter` 调用。Gentoo `emerge`、
   NixOS 等特殊模型暂不支持，返回 `unavailable`。
-- `failed` 的原因来自包管理器最后一行非空输出的清理摘要（不含密码），不转发完整
-  日志；`Progress` 信号先发进度，最后发一个终态状态词。
+- 每个步骤开始前先发一条 `output $ <命令>`，随后流式转发包管理器的输出行；行内
+  ANSI 转义与控制字符会被清理，单行限制 500 字符。`Progress` 信号最后发一个终态
+  状态词；`failed` 的原因仍只取最后一行非空输出的清理摘要（限制 240 字符）。
 
 ## 模块
 
@@ -80,7 +82,7 @@ greeters/oobe-service/
 │   ├── lib.rs                          启动、root 检查、总线注册
 │   ├── bus.rs                          #[interface] 实现、调用方校验、locale/timedate 代理、信号
 │   ├── users.rs                        校验、useradd / chpasswd、组过滤（纯函数 + 系统调用）
-│   └── update.rs                       发行版检测、固定包管理器命令、输出解析与进度
+│   └── update.rs                       发行版检测、固定包管理器命令、输出清理与进度
 └── README.md
 ```
 

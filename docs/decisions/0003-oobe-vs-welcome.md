@@ -46,12 +46,12 @@ Denial Welcome 的五步（问候、快捷键、布局、外观、支持）面�
     不日志。
   - `SetLocale(locale)`：`org.freedesktop.locale1.SetLocale`。
   - `SetTimezone(zone)`：`org.freedesktop.timedate1.SetTimezone`。
-  - `UpdatePackages()` → `Progress` 信号：调用 `org.denialwm.Packages1` 的
-    `refresh` / `plan("upgrade")` / `apply`；服务不在时报告 `unavailable` 并允许
-    跳过。
+  - `UpdatePackages()` → `Progress` 信号：服务读取 `/etc/os-release` 并运行发行版
+    包管理器的固定非交互命令（ADR-0009）；没有受支持的包管理器时报告 `unavailable`
+    并允许跳过。输出行经 `output <line>` 发给向导的命令输出框。
   - 方法返回状态字符串（`ok` / `taken` / `unavailable` / `checking` / `up-to-date` /
-    `finished` / `progress <done> <total>` / `failed <why>`），常量与输入校验在共享
-    crate `denial-greeter-oobe-protocol`。
+    `finished` / `progress <done> <total>` / `output <line>` / `failed <why>`），
+    常量与输入校验在共享 crate `denial-greeter-oobe-protocol`。
   - 调用方校验：只接受 `greeter` 用户（服务内 uid 检查 + 系统总线策略；登录前没有
     agent，所以不靠 polkit）。
 - Wi-Fi 由 OOBE 自己通过系统总线完成（`greeter` 用户可访问 NetworkManager /

@@ -24,6 +24,8 @@ pub mod said {
     pub const UP_TO_DATE: &str = "up-to-date";
     pub const FINISHED: &str = "finished";
     pub const FAILED: &str = "failed";
+    /// A line of the package manager's output: `output <line>`.
+    pub const OUTPUT: &str = "output";
 
     /// `progress <done> <total>`. A `total` of `0` means the package
     /// manager does not report a count: the wizard shows an indeterminate
@@ -35,6 +37,12 @@ pub mod said {
     /// `failed <why>`.
     pub fn failed(why: impl std::fmt::Display) -> String {
         format!("{FAILED} {why}")
+    }
+
+    /// `output <line>`: one cleaned line of the package manager's output
+    /// for the wizard's command-output box.
+    pub fn output(line: &str) -> String {
+        format!("{OUTPUT} {line}")
     }
 
     /// Parses a `progress` line; `None` for any other status.
@@ -54,6 +62,54 @@ pub mod said {
             .strip_prefix(FAILED)
             .map(str::trim_start)
             .filter(|rest| !rest.is_empty())
+    }
+
+    /// The line after `output `, when `status` carries one.
+    pub fn output_line(status: &str) -> Option<&str> {
+        status
+            .strip_prefix(OUTPUT)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .filter(|line| !line.is_empty())
+    }
+}
+
+/// One line of terminal-like output, safe to send over D-Bus and show:
+/// ANSI escape sequences are removed, other control characters become
+/// spaces, trailing whitespace is dropped, and the line is cut at
+/// `max_chars` with an ellipsis. Leading indentation stays.
+pub fn terminal_line(line: &str, max_chars: usize) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut chars = line.chars().peekable();
+    while let Some(character) = chars.next() {
+        if character == '\x1b' {
+            if chars.peek() == Some(&'[') {
+                chars.next();
+                for next in chars.by_ref() {
+                    if ('\x40'..='\x7e').contains(&next) {
+                        break;
+                    }
+                }
+            } else {
+                chars.next();
+            }
+            continue;
+        }
+        if character == '\t' || !character.is_control() {
+            out.push(if character == '\t' { ' ' } else { character });
+        } else {
+            out.push(' ');
+        }
+    }
+    let trimmed = out.trim_end();
+    if max_chars == 0 {
+        return String::new();
+    }
+    if trimmed.chars().count() <= max_chars {
+        trimmed.to_owned()
+    } else {
+        let mut short: String = trimmed.chars().take(max_chars).collect();
+        short.push('…');
+        short
     }
 }
 
@@ -274,5 +330,23 @@ mod tests {
         assert_eq!(said::failure("failed disk full"), Some("disk full"));
         assert_eq!(said::failure(said::OK), None);
         assert_eq!(said::failure("failed "), None);
+        assert_eq!(said::output_line(&said::output("Hit:1")), Some("Hit:1"));
+        assert_eq!(said::output_line("output "), None);
+        assert_eq!(said::output_line(said::OK), None);
+    }
+
+    #[test]
+    fn terminal_lines_are_cleaned_and_bounded() {
+        assert_eq!(
+            terminal_line("\x1b[1;32m( 1/2) upgrading bash\x1b[0m\r\n", 80),
+            "( 1/2) upgrading bash"
+        );
+        assert_eq!(terminal_line("  indented\tline  ", 80), "  indented line");
+        assert_eq!(terminal_line("bell\x07 here", 80), "bell  here");
+        let long = "x".repeat(300);
+        let short = terminal_line(&long, 240);
+        assert_eq!(short.chars().count(), 241);
+        assert!(short.ends_with('…'));
+        assert_eq!(terminal_line("anything", 0), "");
     }
 }

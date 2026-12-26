@@ -178,6 +178,9 @@ pub static CHINESE: &[(&str, &str)] = &[
         "未找到受支持的包管理器，此处无可更新内容。",
     ),
     ("The update failed", "更新失败"),
+    ("Command output", "命令输出"),
+    ("Show", "显示"),
+    ("Hide", "隐藏"),
     // Account.
     ("Your account", "您的账号"),
     (

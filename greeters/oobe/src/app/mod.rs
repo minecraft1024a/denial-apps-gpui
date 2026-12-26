@@ -12,6 +12,7 @@
 pub mod flow;
 pub mod greeting;
 pub mod osk;
+pub mod update_log;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,11 +20,12 @@ use std::time::Instant;
 use denial_look::{Look, Spring, Tween, springs};
 use denial_look_gpui::input::{Submitted, TextInput};
 use denial_look_gpui::motion::{ContentEnter, Indicator, Launch, Overlay};
-use denial_look_gpui::{list_state, zoom_app};
+use denial_look_gpui::{OVERDRAW, list_state, zoom_app};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable,
-    KeyBinding, KeyboardInset, ScrollAnchor, ScrollHandle, Subscription, TitlebarOptions, Window,
-    WindowBackgroundAppearance, WindowBounds, WindowOptions, actions, px, size,
+    FollowMode, KeyBinding, KeyboardInset, ListAlignment, ListState, ScrollAnchor, ScrollHandle,
+    SharedString, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions, actions, px, size,
 };
 use gpui_platform::application;
 
@@ -123,6 +125,10 @@ pub struct Oobe {
     pub wifi_enter: Instant,
     /// The update progress bar's current position, springing to the report.
     pub update_progress: Spring,
+    /// The updates step's output box, virtualized as a list.
+    pub update_log_list: ListState,
+    /// The monospace family for the command-output box.
+    pub mono_font: SharedString,
     /// When the window started, for steady pulses.
     pub started: Instant,
     /// When the account card appeared, for its entrance.
@@ -226,6 +232,10 @@ impl Oobe {
         let now = Instant::now();
         let step_indicator = Indicator::new(flow.at, &look);
         let update_progress = look.spring(springs::SETTLE, 0.0);
+        let update_log_list = ListState::new(0, ListAlignment::Bottom, px(OVERDRAW))
+            .with_uniform_item_height(px(update_log::ROW_HEIGHT));
+        update_log_list.set_follow_mode(FollowMode::Tail);
+        let mono_font = mono_font(window);
         let (status_top, insets) =
             denial_look_gpui::under_status_bar(window, cx, |view| &mut view.status_top);
         let mut subscriptions: Vec<Subscription> = insets.into_iter().collect();
@@ -276,6 +286,8 @@ impl Oobe {
             nav_dir: 1.0,
             wifi_enter: now,
             update_progress,
+            update_log_list,
+            mono_font,
             started: now,
             created_at: None,
             greeting: Greeting::start(now, language),
@@ -511,7 +523,15 @@ impl Oobe {
             self.wifi_enter = Instant::now();
         }
         let was_created = self.flow.account.created;
+        let old_log = self.flow.update_log.len();
         let change = self.flow.apply(event);
+        let new_log = self.flow.update_log.len();
+        if new_log < old_log {
+            self.update_log_list.reset(new_log);
+        } else if new_log > old_log {
+            self.update_log_list
+                .splice(old_log..old_log, new_log - old_log);
+        }
         if !was_created && self.flow.account.created {
             self.created_at = Some(Instant::now());
         }
@@ -755,6 +775,8 @@ impl Oobe {
             return;
         }
         self.flow.updates = Updates::Checking;
+        self.flow.update_log.clear();
+        self.update_log_list.reset(0);
         self.update_progress.jump(0.0);
         let (send, recv) = async_channel::bounded::<crate::platform::Update>(16);
         let accounts = self.services.accounts.clone();
@@ -771,6 +793,15 @@ impl Oobe {
             }
         })
         .detach();
+        cx.notify();
+    }
+
+    /// Opens or collapses the updates step's command-output box.
+    pub fn toggle_update_log(&mut self, cx: &mut Context<Self>) {
+        self.flow.update_log.toggle();
+        if self.flow.update_log.open && !self.flow.update_log.is_empty() {
+            self.update_log_list.scroll_to_end();
+        }
         cx.notify();
     }
 
@@ -864,6 +895,25 @@ fn secret(
     let mut input = TextInput::new(placeholder, look, 1, cx);
     input.set_secret(true, cx);
     input
+}
+
+/// Families for the command-output box; the first installed one wins.
+const MONOSPACE: &[&str] = &[
+    "JetBrains Mono",
+    "JetBrainsMono Nerd Font",
+    "DejaVu Sans Mono",
+    "Adwaita Mono",
+    "Noto Sans Mono",
+    "Liberation Mono",
+];
+
+fn mono_font(window: &Window) -> SharedString {
+    let names = window.text_system().all_font_names();
+    MONOSPACE
+        .iter()
+        .find(|family| names.iter().any(|name| name == *family))
+        .map(|family| SharedString::from(*family))
+        .unwrap_or_else(|| SharedString::from("monospace"))
 }
 
 fn step_allowed(config: &Config, step: Step) -> bool {

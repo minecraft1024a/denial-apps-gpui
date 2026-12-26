@@ -133,8 +133,9 @@ impl Service {
 
     /// Starts the distribution's package manager upgrade. Answers
     /// `checking` at once; `Progress` reports `progress <done> <total>`
-    /// (`total` 0 when the manager reports no count), then `up-to-date`,
-    /// `finished`, `unavailable` or `failed <why>`.
+    /// (`total` 0 when the manager reports no count), `output <line>` for
+    /// the command and its cleaned output, then `up-to-date`, `finished`,
+    /// `unavailable` or `failed <why>`.
     async fn update_packages(
         &self,
         #[zbus(header)] header: Header<'_>,
@@ -156,7 +157,8 @@ impl Service {
         Ok(said::CHECKING.to_owned())
     }
 
-    /// A status word, `progress <done> <total>`, or `failed <why>`.
+    /// A status word, `progress <done> <total>`, `output <line>`, or
+    /// `failed <why>`.
     #[zbus(signal)]
     async fn progress(emitter: &SignalEmitter<'_>, status: &str) -> zbus::Result<()>;
 }

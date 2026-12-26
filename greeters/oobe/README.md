@@ -46,7 +46,7 @@ Denial Welcome 仍会按自己的标记运行。
 | 欢迎 | 页面正中显示当前系统语言的问候，其他语言在周围环上向外扩散、淡出并瞬移成别的语言（尊重 reduced motion），介绍将要设置的内容 | 无 |
 | 语言与时区 | 选择界面语言（English / 简体中文）与时区，立即调用系统服务设置 | `org.denialwm.Oobe1` → `org.freedesktop.locale1` / `timedate1` |
 | Wi-Fi | 扫描并加入网络；开放网络直接加入，加密网络在密码 sheet 中输入 | NetworkManager 或 iwd（系统总线） |
-| 更新 | 由用户决定“立即更新”或“暂时跳过”；开始后由系统服务检测发行版并调用其包管理器升级 | `org.denialwm.Oobe1` → 发行版包管理器（pacman / apt-get / dnf / zypper / apk / xbps-install）；没有受支持的包管理器时显示“不可用”并允许继续（ADR-0009） |
+| 更新 | 由用户决定“立即更新”或“暂时跳过”；开始后由系统服务检测发行版并调用其包管理器升级；页面下方有可展开 / 收起的“命令输出”框，显示固定命令与包管理器输出 | `org.denialwm.Oobe1` → 发行版包管理器（pacman / apt-get / dnf / zypper / apk / xbps-install）；没有受支持的包管理器时显示“不可用”并允许继续（ADR-0009） |
 | 账号 | 创建第一个本地用户（用户名、显示名、密码、登录 shell、附加组），用户密码与可选的 root 密码分两块显示，然后启动会话 | `org.denialwm.Oobe1` + greetd IPC |
 
 配置可以关闭除账号外的任意步骤（见下）；账号步骤不能关闭。
@@ -80,6 +80,7 @@ Denial Welcome 仍会按自己的标记运行。
   字段聚焦时用 `ScrollHandle` / `ScrollAnchor` 把该字段滚到滚动区顶部，避免被
   内置 OSK 挡住。内置 OSK 的键同时响应鼠标与触摸（GPUI 把触摸 tap 合成为鼠标
   按下 / 抬起），键帽有按压反馈。
+- 更新步骤的“命令输出”框默认收起；有输出行后出现，点击标题行展开 / 收起（紧凑布局高度 ≥ `TOUCH`）。展开后是等宽字体的终端样式框，用 GPUI `list` 虚拟化显示最近 1000 行（单行 500 字符上限，ANSI / 控制字符清理），新行自动跟随到底部；服务通过 `Progress` 信号的 `output <line>` 传行。
 - 动效：步骤前进 / 后退方向滑动切换（含 Wi-Fi 步骤）、步骤条滑块弹簧跟随、Wi-Fi 列表逐行错峰进入、选中标记弹簧淡入、更新进度条弹簧推进、Wi-Fi 密码 sheet 打开 / 关闭过渡、忙碌状态图标呼吸脉冲；全部尊重 reduced motion。
 - **离线演示模式**：`denial-oobe --offline` 在进程内使用本地假服务（不连系统总线、
   不调用 `useradd` / `chpasswd`、不碰 Wi-Fi 管理器或 greetd），可以在普通 Wayland
@@ -119,8 +120,9 @@ OOBE 自身以 `greeter` 用户运行，创建用户、设置系统语言 / 时�
 
 - 调用方必须是 `greeter` 用户（服务端校验 uid + 系统总线策略）；
 - 方法返回状态字符串（`ok`、`taken`、`unavailable`、`checking`、`up-to-date`、
-  `finished`、`progress <done> <total>`、`failed <why>`）；更新进度中 `total == 0`
-  表示包管理器不报告总数，界面显示不定进度条；
+  `finished`、`progress <done> <total>`、`output <line>`、`failed <why>`）；更新进度中
+  `total == 0` 表示包管理器不报告总数，界面显示不定进度条；`output <line>` 进入
+  更新步骤的命令输出框；
 - 服务未安装时，语言 / 时区与更新步骤显示不可用或跳过；账号步骤必须服务可用。
 
 密码只在内存中：账号步骤提交时把密码交给服务，随后清空界面字段与 `Flow` 中的
@@ -245,7 +247,7 @@ greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进�
 - [ ] 首次开机进入 OOBE，各步骤前进 / 后退与竖屏 / 横屏布局正常（视觉由人验收）
 - [ ] 语言、时区设置实际生效
 - [ ] Wi-Fi 扫描与连接（开放网络与加密网络）
-- [ ] 更新可跳过，也可执行；pacman / apk 显示计数进度，apt / dnf / zypper / xbps 显示不定进度条；没有受支持的包管理器时显示不可用并可继续
+- [ ] 更新可跳过，也可执行；pacman / apk 显示计数进度，apt / dnf / zypper / xbps 显示不定进度条；命令输出框可展开 / 收起并实时显示命令与输出；没有受支持的包管理器时显示不可用并可继续
 - [ ] 创建的第一个用户可登录；root 密码留空时 root 仍锁定，填写后可 `su`
 - [ ] 完成后 greetd 直接进入新用户会话；注销 / 重启后进入正常登录管理器，而不是
       再次进入 OOBE

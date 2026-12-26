@@ -88,6 +88,8 @@ pub enum Update {
     Checking,
     /// `done` of `total` packages are finished.
     Progress { done: u32, total: u32 },
+    /// One line of the package manager's output for the log box.
+    Output(String),
     /// Nothing needed updating.
     UpToDate,
     /// Everything updated.

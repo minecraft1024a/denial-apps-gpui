@@ -43,10 +43,26 @@ impl Accounts for OfflineAccounts {
     ) -> futures_lite::future::Boxed<()> {
         Box::pin(async move {
             let total = 3;
-            for done in 1..=total {
+            let _ = report
+                .send(Update::Output(
+                    "$ pacman -Syu --noconfirm --color never".into(),
+                ))
+                .await;
+            let _ = report
+                .send(Update::Output(":: Starting full system upgrade...".into()))
+                .await;
+            for (done, package) in [(1, "bash"), (2, "coreutils"), (3, "linux")] {
                 async_io::Timer::after(std::time::Duration::from_millis(350)).await;
+                let _ = report
+                    .send(Update::Output(format!(
+                        "({done:2}/{total}) upgrading {package}"
+                    )))
+                    .await;
                 let _ = report.send(Update::Progress { done, total }).await;
             }
+            let _ = report
+                .send(Update::Output(":: Update finished".into()))
+                .await;
             let _ = report.send(Update::Finished).await;
         })
     }
