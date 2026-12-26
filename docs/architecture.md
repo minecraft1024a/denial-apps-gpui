@@ -115,7 +115,9 @@
 - **UI**：仍使用 `denial-look-gpui` 的元素与材料规则；窗口 / layer-shell 形态由
   ADR-0001 决定（桌面全屏窗口或 layer-shell 背景 + 面板）。使用
   `denial-look-gpui::input` 共享文本输入框；没有 Denial shell 时，键盘由 ADR-0001
-  选定的方案提供，**不得新写一套键盘**。
+  选定的方案提供，**不得新写一套键盘**。例外：OOBE 内置自己的 GPUI 软键盘
+  （见 ADR-0008，仅 ASCII / 数字 / 符号，无中文 IME），因为登录前宿主尚未落地且
+  用户明确授权；其他 greeter 仍须遵守原规则。
 - **认证状态机**（`auth/`）：`idle → authenticating → awaiting_message →
   starting_session → done/failed/cancelled`；错误信息来自 greetd / PAM，只显示必要
   内容；超时、取消、多次失败后的提示遵循 greetd 响应。密码只在内存中，尽快清零，
@@ -147,8 +149,10 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
 - Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`）；更新经服务
   转发给 `org.denialwm.Packages1`（`refresh` / `plan("upgrade")` / `apply`），该服务
   不存在时更新步骤跳过而不是失败。
-- 与 Denial Welcome 并存、不重叠（ADR-0003）；登录前合成器宿主与软键盘方案仍待
-  ADR-0001。
+- 与 Denial Welcome 并存、不重叠（ADR-0003）；登录前合成器宿主仍待 ADR-0001。
+- 内置 GPUI 软键盘（ADR-0008）：字段聚焦时从窗口底部滑入，覆盖 ASCII / 数字 / 符号
+  与 Shift / Backspace / Enter / 符号层，没有中文 IME；不依赖宿主提供 OSK，并把
+  内置 OSK 高度接入键盘避让。这是“禁止内嵌 OSK”规则在 OOBE 的例外。
 
 ## 5. 界面与材料
 
@@ -190,7 +194,9 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
   surrounding text、选择 / 光标、密码圆点等）；它走 GPUI fork 的 Wayland
   text-input-v3，Denial OSK 在触摸授权后弹出。不要自己实现输入框或输入法逻辑。
 - **软键盘**：不实现、不内嵌键盘；不用 `zwp_virtual_keyboard_v1`；不程序化强制
-  弹出。失焦 / hide / 触摸规则由协议与 shell 决定。
+  弹出。失焦 / hide / 触摸规则由协议与 shell 决定。**唯一例外**：OOBE 在登录前
+  没有 shell，按 ADR-0008 内置自己的 GPUI OSK（照 Denial 软键盘实现，仅 ASCII /
+  数字 / 符号，无中文 IME）；其他组件仍禁止。
 - **dismissed 反馈**：只有需要“拖下键盘后再点同一编辑器仍能弹出”的自定义编辑器
   才绑定 `denial-text-input-panel-v1`，并校验 activation / commit serial。
 - **手机键盘避让**：`window.handle_keyboard_inset()` 后在 `cx.observe_keyboard_inset`

@@ -35,9 +35,10 @@ Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
 > （`greeters/oobe/`，二进制 `denial-oobe`）、其 root 系统服务
 > （`greeters/oobe-service/`，`org.denialwm.Oobe1`）与共享协议 crate
 > （`crates/denial-greeter-oobe-protocol/`）。已做触控适配（触控目标、惯性滚动、
-> 键盘 inset 避让），但尚未实际上机验证、未做视觉验证；登录前没有软键盘（OSK），
-> 需要宿主合成器提供；`tools/` 脚本待补。移植到第三方 Linux 发行版的步骤与已知
-> 缺口见 [`greeters/oobe/README.md`](greeters/oobe/README.md)。
+> 键盘 inset 避让）并内置 GPUI 软键盘（ADR-0008，照 Denial 软键盘实现，仅 ASCII /
+> 数字 / 符号，无中文 IME），但尚未实际上机验证、未做视觉验证；`tools/` 脚本待补。
+> 移植到第三方 Linux 发行版的步骤与已知缺口见
+> [`greeters/oobe/README.md`](greeters/oobe/README.md)。
 
 ## 文档
 

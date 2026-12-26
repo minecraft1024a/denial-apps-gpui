@@ -93,7 +93,7 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | Denial 提供 | 内置多布局 OSK（shell 绘制）；Wayland `text-input-v3`；可选 `denial-text-input-panel-v1` dismissed 反馈；`denial-insets-v1`（`denial_insets_manager_v1`、v2 `denial_keyboard_inset_v1`） |
 | 上游文档 | Denial `docs/TEXT_INPUT_POLICY.md`、`docs/protocol/text-input-v3.md`、`docs/MOBILE_APP_INSETS.md`、`compositor/protocol/denial-text-input-panel-v1.xml`、`compositor/protocol/denial-insets-v1.xml` |
 | 本仓库怎么用 | 文本输入统一用 `denial_look_gpui::input`（GPUI fork 的 IME / text-input-v3，含 surrounding text）；手机键盘避让用 `window.handle_keyboard_inset()` + `observe_keyboard_inset` 读 `window.keyboard_inset()`，按 `inset(height, duration)` 动画；顶部安全区用 `under_status_bar` |
-| 禁止 | 实现 / 内嵌 / 打包屏幕键盘、候选栏、按键面板；用 `zwp_virtual_keyboard_v1` 伪造键盘；无触摸授权时强制弹出；写死键盘高度（`368`）、抬升比例（`30%`）或动画时长（`450ms`）；自己画假状态栏 |
+| 禁止 | 实现 / 内嵌 / 打包屏幕键盘、候选栏、按键面板（OOBE 的登录前内置 OSK 例外见 ADR-0008）；用 `zwp_virtual_keyboard_v1` 伪造键盘；无触摸授权时强制弹出；写死键盘高度（`368`）、抬升比例（`30%`）或动画时长（`450ms`）；自己画假状态栏 |
 
 补充规则：
 
@@ -103,7 +103,8 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
   自定义编辑器才绑定 `denial-text-input-panel-v1`，并校验 activation / commit
   serial。
 - 登录前的 greeter 没有 Denial shell 的 OSK；其键盘方案见 ADR-0001，优先复用已有
-  实现，不新写键盘。
+  实现，不新写键盘。**例外**：OOBE 按 ADR-0008 内置自己的 GPUI OSK（仅 ASCII /
+  数字 / 符号，无中文 IME），不再依赖宿主 OSK；其他 greeter 仍遵守原规则。
 
 ## 4. Denial 设置（读与写）
 
@@ -185,7 +186,7 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | 电源操作 | logind（`org.freedesktop.login1`） | 重启 / 关机 / 挂起；polkit 由系统处理 |
 | 主题与 UI | `denial-look` + `denial-look-gpui` | 无用户设置时用默认调色板 / 系统级 Denial 默认值；同样的 Islands 材料与控件 |
 | 文本输入 | `denial_look_gpui::input` | 走 GPUI fork 的 text-input-v3 / IME |
-| 合成器宿主与软键盘 | **上游未提供登录前方案** | 必须由 ADR-0001 决定（候选：受控 kiosk 合成器、复用 Denial 登录形态、复用已有 OSK 实现）；不得直接新写一套键盘 |
+| 合成器宿主与软键盘 | **上游未提供登录前方案**；OOBE 内置 GPUI OSK（ADR-0008） | 合成器宿主由 ADR-0001 决定；登录管理器仍须复用已有 OSK，不得直接新写一套键盘；OOBE 的例外见 ADR-0008 |
 | OOBE 特权操作 | 本仓库 `greeters/oobe-service/`（`org.denialwm.Oobe1`） | 只接受 `greeter` 用户；创建首个用户、locale / timezone、转发 `org.denialwm.Packages1` 更新；状态词与校验来自 `crates/denial-greeter-oobe-protocol`（ADR-0003） |
 | 包更新 | `denial-packages` 共享库（`Packages1Proxy`、`Plan`） | 仅由 OOBE 系统服务使用；不重写 `org.denialwm.Packages1` 代理或计划类型 |
 

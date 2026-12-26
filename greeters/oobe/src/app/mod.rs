@@ -3,13 +3,15 @@
 //! in `render` does I/O.
 //!
 //! Before the first user there is no Denial session, so there is no
-//! `SettingsWatch` to follow and no OSK: `Look::load()` takes the defaults
-//! and text comes from a physical keyboard or from the compositor host's
-//! keyboard (ADR-0001). The window fills the screen: the host draws nothing
-//! around a greeter.
+//! `SettingsWatch` to follow: `Look::load()` takes the defaults. A phone's
+//! compositor has no keyboard of its own before login, so the wizard brings
+//! its own on-screen keyboard (Denial's layout, ported to GPUI) and still
+//! follows a host keyboard inset when one is provided. The window fills the
+//! screen: the host draws nothing around a greeter.
 
 pub mod flow;
 pub mod greeting;
+pub mod osk;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -19,14 +21,15 @@ use denial_look_gpui::input::{Submitted, TextInput};
 use denial_look_gpui::motion::{ContentEnter, Indicator, Launch, Overlay};
 use denial_look_gpui::{list_state, zoom_app};
 use gpui::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    KeyboardInset, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, actions, px, size,
+    App, AppContext as _, Bounds, Context, Entity, EntityInputHandler as _, FocusHandle, Focusable,
+    KeyBinding, KeyboardInset, ScrollAnchor, ScrollHandle, Subscription, TitlebarOptions, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowOptions, actions, px, size,
 };
 use gpui_platform::application;
 
 use crate::app::flow::{Change, Event, Flow, Step, Updates, Which};
 use crate::app::greeting::Greeting;
+use crate::app::osk::{Field, Key, KeyAction, Osk};
 use crate::config::Config;
 use crate::platform::{Accounts, Created, Greeter, Network, Wireless};
 use crate::ui::view::render;
@@ -128,7 +131,13 @@ pub struct Oobe {
     pub status_top: f32,
     /// The on-screen keyboard inset, animated over the host's motion.
     pub keyboard: Keyboard,
-    /// Keeps the status bar and keyboard subscriptions alive.
+    /// The wizard's own on-screen keyboard, shown while a field has focus.
+    pub osk: Osk,
+    /// The step's scroll view, so a field can be brought above the keyboard.
+    pub step_scroll: ScrollHandle,
+    /// Where each account field sits in the step's scroll view.
+    pub field_anchors: [ScrollAnchor; 6],
+    /// Keeps the status bar, keyboard and field-focus subscriptions alive.
     _subscriptions: Vec<Subscription>,
     pub now: Instant,
 }
@@ -214,6 +223,9 @@ impl Oobe {
             to: 0.0,
             motion: look.tween(0),
         };
+        let osk = Osk::new(&look);
+        let step_scroll = ScrollHandle::new();
+        let field_anchors = std::array::from_fn(|_| ScrollAnchor::for_handle(step_scroll.clone()));
         let view = Self {
             focus: cx.focus_handle(),
             look,
@@ -240,6 +252,9 @@ impl Oobe {
             greeting: Greeting::start(now),
             status_top,
             keyboard,
+            osk,
+            step_scroll,
+            field_anchors,
             _subscriptions: subscriptions,
             now,
         };
@@ -273,47 +288,151 @@ impl Oobe {
 
     /// Whether one of the wizard's text fields has focus.
     fn is_typing(&self, window: &Window, cx: &App) -> bool {
-        [
-            &self.username,
-            &self.real_name,
-            &self.password,
-            &self.again,
-            &self.root_password,
-            &self.root_again,
-            &self.wifi_password,
-        ]
-        .iter()
-        .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
+        self.focused_field(window, cx).is_some()
     }
 
-    /// Subscribes to the fields: Enter in any of them is Next, and a change
+    /// The field that has focus, if any.
+    fn focused_field(&self, window: &Window, cx: &App) -> Option<Field> {
+        const FIELDS: [Field; 7] = [
+            Field::Username,
+            Field::RealName,
+            Field::Password,
+            Field::Again,
+            Field::RootPassword,
+            Field::RootAgain,
+            Field::WifiPassword,
+        ];
+        FIELDS.into_iter().find(|field| {
+            self.field_entity(*field)
+                .read(cx)
+                .focus_handle(cx)
+                .is_focused(window)
+        })
+    }
+
+    fn field_entity(&self, field: Field) -> &Entity<TextInput> {
+        match field {
+            Field::Username => &self.username,
+            Field::RealName => &self.real_name,
+            Field::Password => &self.password,
+            Field::Again => &self.again,
+            Field::RootPassword => &self.root_password,
+            Field::RootAgain => &self.root_again,
+            Field::WifiPassword => &self.wifi_password,
+        }
+    }
+
+    /// Where an account field sits in the step's scroll view.
+    pub fn field_anchor(&self, field: Field) -> Option<&ScrollAnchor> {
+        let ix = match field {
+            Field::Username => 0,
+            Field::RealName => 1,
+            Field::Password => 2,
+            Field::Again => 3,
+            Field::RootPassword => 4,
+            Field::RootAgain => 5,
+            Field::WifiPassword => return None,
+        };
+        self.field_anchors.get(ix)
+    }
+
+    /// A field took focus: bring up the on-screen keyboard for it.
+    fn field_focused(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        let viewport = window.viewport_size();
+        self.osk
+            .fit(f32::from(viewport.width), f32::from(viewport.height));
+        self.osk.focus = Some(field);
+        self.osk.show(&self.look, Instant::now());
+        // The keyboard takes the lower part of the step; bring the field to
+        // the top of the scroll view so it stays in sight.
+        if let Some(anchor) = self.field_anchor(field) {
+            anchor.scroll_to(window, cx);
+        }
+        // The wizard draws its own keyboard; keep a host's out of the way.
+        window.dismiss_virtual_keyboard();
+        cx.notify();
+    }
+
+    /// A field lost focus: put the keyboard away unless another field took
+    /// focus.
+    fn field_blurred(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
+        if self.osk.focus != Some(field) || self.focused_field(window, cx).is_some() {
+            return;
+        }
+        self.osk.focus = None;
+        self.osk.hide(&self.look, Instant::now());
+        cx.notify();
+    }
+
+    /// A key of the on-screen keyboard was pressed.
+    pub fn press_osk_key(&mut self, key: Key, window: &mut Window, cx: &mut Context<Self>) {
+        let now = Instant::now();
+        let action = self.osk.press(key, now);
+        if let Some(action) = action {
+            match action {
+                KeyAction::Text(text) => self.type_text(text, window, cx),
+                KeyAction::Backspace => {
+                    window.dispatch_action(Box::new(denial_look_gpui::input::Backspace), cx);
+                }
+                KeyAction::Enter => {
+                    window.dispatch_action(Box::new(denial_look_gpui::input::Enter), cx);
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Types `text` into the focused field, as the platform input would.
+    fn type_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = self.focused_field(window, cx) else {
+            return;
+        };
+        let input = self.field_entity(field).clone();
+        input.update(cx, |input, cx| {
+            input.replace_text_in_range(None, text, window, cx);
+        });
+    }
+
+    /// Subscribes to the fields: Enter in any of them is Next, a change
     /// keeps the flow's copy of the form current so the button knows when
-    /// it is live.
+    /// it is live, and focus brings the on-screen keyboard up and down.
     fn listen(&self, window: &mut Window, cx: &mut Context<Self>) {
-        for field in [
-            &self.username,
-            &self.real_name,
-            &self.password,
-            &self.again,
-            &self.root_password,
-            &self.root_again,
-        ] {
-            cx.observe(field, |this, _, cx| {
+        let fields: [(Field, &Entity<TextInput>); 7] = [
+            (Field::Username, &self.username),
+            (Field::RealName, &self.real_name),
+            (Field::Password, &self.password),
+            (Field::Again, &self.again),
+            (Field::RootPassword, &self.root_password),
+            (Field::RootAgain, &self.root_again),
+            (Field::WifiPassword, &self.wifi_password),
+        ];
+        for (field, input) in fields {
+            cx.observe(input, |this, _, cx| {
                 this.read_fields(cx);
                 cx.notify();
             })
             .detach();
-            cx.subscribe_in(field, window, |this, _, _: &Submitted, window, cx| {
-                this.next(window, cx)
+            if field == Field::WifiPassword {
+                cx.subscribe_in(input, window, |this, _, _: &Submitted, window, cx| {
+                    this.submit_wifi_password(window, cx)
+                })
+                .detach();
+            } else {
+                cx.subscribe_in(input, window, |this, _, _: &Submitted, window, cx| {
+                    this.next(window, cx)
+                })
+                .detach();
+            }
+            let handle = input.read(cx).focus_handle(cx);
+            cx.on_focus(&handle, window, move |this, window, cx| {
+                this.field_focused(field, window, cx)
+            })
+            .detach();
+            cx.on_blur(&handle, window, move |this, window, cx| {
+                this.field_blurred(field, window, cx)
             })
             .detach();
         }
-        cx.subscribe_in(
-            &self.wifi_password,
-            window,
-            |this, _, _: &Submitted, window, cx| this.submit_wifi_password(window, cx),
-        )
-        .detach();
     }
 
     /// Whether anything is moving, so the window asks for frames only then.
@@ -327,6 +446,7 @@ impl Oobe {
             || self.step_indicator.running()
             || self.sheet.running(self.now)
             || self.keyboard.running(self.now)
+            || self.osk.running(self.now)
             || !self.update_progress.at_rest()
             || (self.flow.step() == Step::Welcome && self.greeting.running(&self.look))
             || (self.flow.step() == Step::Wifi
@@ -685,6 +805,9 @@ fn step_allowed(config: &Config, step: Step) -> bool {
 impl gpui::Render for Oobe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         self.now = Instant::now();
+        let viewport = window.viewport_size();
+        self.osk
+            .fit(f32::from(viewport.width), f32::from(viewport.height));
         self.step_enter.tick(self.now);
         self.sheet.tick(self.now);
         self.step_indicator.advance(self.now);

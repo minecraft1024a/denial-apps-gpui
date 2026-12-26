@@ -9,6 +9,8 @@
 # the command below is the host entry that runs denial-oobe as its client.
 # Until that entry lands, run denial-oobe as a normal window under any
 # Wayland compositor for development (without greetd).
+# denial-oobe draws its own on-screen keyboard (ADR-0008), so the host does
+# not need to provide a text-input-v3 OSK.
 #
 # This file is only the first-boot shape. denial-oobe runs as `greeter` and
 # writes no first-boot marker, so the distribution must switch default_session

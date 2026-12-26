@@ -14,12 +14,18 @@ Denial Welcome 仍会按自己的标记运行。
 - **没有实际上机验证**：目前只通过了单元测试与 `--offline` 离线演示，没有在真实
   greetd + PAM + systemd + D-Bus 的测试机或 VM 上跑过完整首次开机，也没有做
   视觉验收。请先在可丢弃的 VM / 测试镜像里验证，不要直接装到日常系统。
-- **没有登录前软键盘（OSK）**：登录前没有 Denial shell，Denial 自带的屏幕键盘不会
-  运行。OOBE 本身已经做了触控适配（见“触控适配”），输入框使用
-  `denial_look_gpui::input`（Wayland `text-input-v3`），只负责文本输入协议，不自带
-  键盘，也不允许在应用里内嵌键盘。有物理键盘的设备可以直接输入；纯触屏设备需要
-  宿主合成器提供 text-input-v3 屏幕键盘，否则无法输入 Wi-Fi 密码、用户名与密码。
-  登录前软键盘方案属于 ADR-0001（上游 Denial，尚未落地）。
+- **内置软键盘（OSK）**：登录前没有 Denial shell，Denial 自带的屏幕键盘不会运行。
+  OOBE 自带一个 GPUI 软键盘（`src/app/osk.rs` + `ui/view.rs`），照 Denial
+  `ShellOskPanel` 的布局与外观实现，作为窗口底部面板在字段聚焦时滑入，覆盖
+  ASCII 字母、数字、符号与常用编辑键（Shift / 锁定 Shift / Backspace / Enter /
+  `?123` 符号层），不依赖宿主合成器提供 text-input-v3 屏幕键盘，也不再向宿主
+  请求软键盘（字段聚焦时调用 `window.dismiss_virtual_keyboard()` 压住宿主 OSK）。
+  这是对 AGENTS.md“禁止实现 / 内嵌 / 打包屏幕键盘”的**例外**，见
+  [`docs/decisions/0008-oobe-builtin-osk.md`](../../docs/decisions/0008-oobe-builtin-osk.md)；
+  其他组件仍遵守原规则。**已知限制**：没有中文 / 日文等输入法（登录前没有
+  fcitx5 与候选栏），显示名只能用 ASCII 输入；输入框仍用
+  `denial_look_gpui::input` 共享输入框（Wayland `text-input-v3`），物理键盘与宿主
+  键盘同样可用。内置 OSK 只做了单元测试与离线演示，尚未在真实触屏设备上验证。
 - **合成器宿主尚未提供**：`denial-oobe` 是 Wayland 客户端，只需要一个 Wayland
   display；`packaging/greetd.toml` 里的 `denial-greeter-host` 是 ADR-0001 的宿主
   入口占位，本仓库不提供。移植方需要自备登录前 Wayland 宿主（或临时用
@@ -46,10 +52,10 @@ Denial Welcome 仍会按自己的标记运行。
   重试错误密码）→ `start_session`，命令来自配置 `finish.command`。
 - 登录前没有 `deniald`、Denial Settings、控制协议、portal、通知中心或 Denial
   shell；`Look::load()` 取默认调色板，文本输入使用
-  `denial_look_gpui::input` 共享输入框（走 GPUI fork 的 Wayland text-input-v3）。
-- 登录前的合成器宿主与软键盘方案属于 ADR-0001（上游 Denial 提供）；本仓库不新写
-  合成器或键盘。没有宿主时可在任意 Wayland 合成器下以普通窗口运行调试（不接
-  greetd）。
+  `denial_look_gpui::input` 共享输入框（走 GPUI fork 的 Wayland text-input-v3），
+  软键盘由 OOBE 内置的 GPUI OSK 提供（见“已知限制”与 ADR-0008）。
+- 登录前的合成器宿主属于 ADR-0001（上游 Denial 提供）；本仓库不新写合成器。没有
+  宿主时可在任意 Wayland 合成器下以普通窗口运行调试（不接 greetd）。
 - 账号步骤创建第一个管理员账号，并可选择设置 root 密码（留空保持 root 锁定）；
   root 密码与新用户密码一样只经内存传给 `org.denialwm.Oobe1`，不落盘、不日志。
 - greetd 配置示例见 [`packaging/greetd.toml`](packaging/greetd.toml)。
@@ -62,7 +68,10 @@ Denial Welcome 仍会按自己的标记运行。
   `inset(height, duration)` 事件（不写死），底部命令区与 Wi-Fi 密码 sheet 随键盘
   抬升（手机上密码 sheet 是底部 sheet），步骤内容区收缩并保持可滚动；Back /
   关闭 sheet 先收起键盘并让字段失焦，用户把键盘拖下后字段也失焦，再点一次即可
-  重新弹出。OSK 本身仍由宿主提供，见“已知限制”。
+  重新弹出。有效键盘高度取宿主 `inset` 与内置 OSK 可见高度中的较大值；账号步骤
+  字段聚焦时用 `ScrollHandle` / `ScrollAnchor` 把该字段滚到滚动区顶部，避免被
+  内置 OSK 挡住。内置 OSK 的键同时响应鼠标与触摸（GPUI 把触摸 tap 合成为鼠标
+  按下 / 抬起），键帽有按压反馈。
 - 动效：步骤前进 / 后退方向滑动切换（含 Wi-Fi 步骤）、步骤条滑块弹簧跟随、Wi-Fi 列表逐行错峰进入、选中标记弹簧淡入、更新进度条弹簧推进、Wi-Fi 密码 sheet 打开 / 关闭过渡、忙碌状态图标呼吸脉冲；全部尊重 reduced motion。
 - **离线演示模式**：`denial-oobe --offline` 在进程内使用本地假服务（不连系统总线、
   不调用 `useradd` / `chpasswd`、不碰 Wi-Fi 管理器或 greetd），可以在普通 Wayland
@@ -112,7 +121,8 @@ OOBE 自身以 `greeter` 用户运行，创建用户、设置系统语言 / 时�
 
 把 OOBE 接到一个非 Denial 发行版上，需要打包两个二进制、一个 root 系统服务，
 并准备 greetd、`greeter` 用户与一个能跑 Wayland 客户端的登录前宿主。先看上面的
-“已知限制”：**没有实际上机验证**，也**没有软键盘**。
+“已知限制”：**没有实际上机验证**；内置 OSK 只覆盖 ASCII / 数字 / 符号，没有中文
+输入法。
 
 ### 1. 构建与安装
 
@@ -149,9 +159,9 @@ install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.conf \
   greetd 传入的 `GREETD_SOCK`。示例见
   [`packaging/greetd.toml`](packaging/greetd.toml)；把其中的
   `denial-greeter-host` 换成你的宿主入口（ADR-0001 的上游入口尚未落地）。
-- 纯触屏设备还需要宿主提供 text-input-v3 屏幕键盘；若宿主不实现
-  `denial_insets_manager_v1` v2 的 keyboard inset，OOBE 无法获知键盘高度，只能
-  依赖合成器自己抬升或缩放窗口。
+- 纯触屏设备不再需要宿主提供 text-input-v3 屏幕键盘（OOBE 自带内置 OSK）；若宿主
+  同时实现 `denial_insets_manager_v1` v2 的 keyboard inset，OOBE 会取它与内置 OSK
+  高度中的较大值做避让；否则只用内置 OSK 高度。
 - **什么时候进入 OOBE**：OOBE 自己不写首次启动标记，也不修改 greetd 配置（它只以
   `greeter` 用户运行）。注意 greetd 的 `initial_session` 是“每次开机只跑一次”，
   不是“仅首次安装才跑”。推荐在 `default_session` 用发行版包装脚本判断系统里是否
@@ -164,7 +174,7 @@ install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.conf \
 | 能力 | 需要什么 | 缺失 / 不可用时 |
 | --- | --- | --- |
 | 启动会话 | greetd（`GREETD_SOCK`）+ PAM 本地密码认证 | 最后一步无法启动会话 |
-| 显示 | Wayland display；文本输入 `text-input-v3`；纯触屏需要宿主提供 OSK（可选 `denial-keyboard-inset-v1` 避让） | 无法运行；无 OSK 时触屏无法输入 |
+| 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
 | 语言、时区 | systemd-localed（`org.freedesktop.locale1`）与 timedated（`org.freedesktop.timedate1`） | 服务返回 `unavailable`，步骤可继续 |
 | Wi-Fi | NetworkManager 或 iwd（系统总线） | 步骤显示 Wi-Fi 不可用，可继续 |
 | 更新（可选） | Denial 的 `org.denialwm.Packages1` | 显示不可用，可跳过 |
@@ -230,7 +240,7 @@ greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进�
 - [ ] 完成后 greetd 直接进入新用户会话；注销 / 重启后进入正常登录管理器，而不是
       再次进入 OOBE
 - [ ] 非 `greeter` 用户调用 `org.denialwm.Oobe1` 被拒绝
-- [ ] 纯触屏设备：宿主合成器提供 text-input-v3 屏幕键盘（当前默认没有）时，确认点字段能弹出键盘、键盘弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、列表惯性滚动正常
+- [ ] 纯触屏设备：确认点字段弹出内置 OSK、点键输入正确（Shift / 锁定 / 符号层 / Backspace / Enter）、OSK 弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、账号步骤字段自动滚到可见、列表惯性滚动正常
 
 ## 模块
 
@@ -244,7 +254,8 @@ greeters/oobe/
 │   ├── app/
 │   │   ├── mod.rs           GPUI Application / Window / 后台任务
 │   │   ├── flow.rs          纯状态机（步骤、导航、校验、事件），不依赖 GPUI
-│   │   └── greeting.rs      欢迎页多语言问候动画（纯函数，可测试）
+│   │   ├── greeting.rs      欢迎页多语言问候动画（纯函数，可测试）
+│   │   └── osk.rs           内置软键盘：布局、指标、Shift / 符号层状态（纯逻辑，可测试）
 │   ├── config/mod.rs        系统配置解析、字段级回退与未知键保留
 │   ├── greetd/mod.rs        greetd IPC 客户端与状态机
 │   ├── platform/
@@ -277,7 +288,8 @@ cargo test -p denial-oobe
 ```
 
 - 单元测试覆盖配置解析与回退、步骤状态机、greetd 消息交换、服务状态词解析、
-  NetworkManager / iwd 快照解析与名称 / 密码校验。
+  NetworkManager / iwd 快照解析与名称 / 密码校验，以及内置 OSK 的布局、指标、
+  Shift / 符号层与可见高度。
 - 未做视觉验证：界面与交互由用户在真实设备 / 测试机验收；不启动应用做截图或
   合成输入测试。
 - 登录前集成（greetd、合成器宿主、真实用户创建）只在测试机 / VM 上经用户同意后

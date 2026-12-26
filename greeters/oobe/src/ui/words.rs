@@ -16,6 +16,8 @@ pub static CHINESE: &[(&str, &str)] = &[
     ("Get started", "开始使用"),
     ("Skip for now", "暂时跳过"),
     ("Try again", "重试"),
+    // The wizard's on-screen keyboard.
+    ("Enter", "回车"),
     // Welcome.
     ("Welcome", "欢迎"),
     (

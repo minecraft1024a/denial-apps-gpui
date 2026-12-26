@@ -19,12 +19,13 @@ use denial_look_gpui::{
     island_list, keep_count, modal_island, modal_layer, modal_sheet, say, solid,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative,
+    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, MouseButton, SharedString,
+    Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative,
 };
 
 use crate::app::flow::{Step, Updates};
 use crate::app::greeting::SATELLITES;
+use crate::app::osk::{self, Control, Field, Key, OskMetrics, Shift};
 use crate::app::{Back, Oobe};
 use crate::platform::Network;
 
@@ -84,7 +85,10 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
     let (dx, dy) = view.step_enter.offset(now);
     let op = view.step_enter.opacity(now);
     let launch = view.launch;
-    let layout = Layout::of(window, view.keyboard.height(now));
+    // The layout rides on whichever keyboard is taller: the wizard's own
+    // panel or a host's inset.
+    let keyboard = view.keyboard.height(now).max(view.osk.visible_height(now));
+    let layout = Layout::of(window, keyboard);
 
     let body: AnyElement = match step {
         Step::Wifi => wifi_body(view, layout, cx).into_any_element(),
@@ -123,6 +127,7 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
                 .cull_offscreen()
                 .replay_scroll(|_, _, _| false)
                 .id("step-scroll")
+                .track_scroll(&view.step_scroll)
                 .overflow_y_scroll()
                 .restrict_scroll_to_axis()
                 .child(page)
@@ -130,7 +135,7 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
         }
     };
 
-    let root = div()
+    let mut root = div()
         .size_full()
         .relative()
         .flex()
@@ -183,10 +188,14 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
                 .child(dim_click)
                 .child(sheet(view, network, layout, progress, cx))
         };
-        root.child(layer).into_any_element()
-    } else {
-        root.into_any_element()
+        root = root.child(layer);
     }
+    // The keyboard is above the password sheet's modal layer, so its keys
+    // stay reachable while the sheet is up.
+    if view.osk.visible(now) {
+        root = root.child(osk_panel(view, cx));
+    }
+    root.into_any_element()
 }
 
 /// The strip of steps: each a numbered circle over its name, the one shown
@@ -1116,30 +1125,37 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                 .into_any_element(),
         );
     } else {
-        let field = |label: &'static str, input: &gpui::Entity<TextInput>| -> Div {
-            div()
-                .px(px(ROW_PAD))
-                .py(px(10.))
-                .flex()
-                .flex_col()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(solid(look.accent_text))
-                        .child(say(label).to_uppercase()),
-                )
-                .child(field_box(look, input.clone()))
-        };
+        let field =
+            |field: Field, label: &'static str, input: &gpui::Entity<TextInput>| -> Stateful<Div> {
+                let row = div()
+                    .id(label)
+                    .px(px(ROW_PAD))
+                    .py(px(10.))
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(solid(look.accent_text))
+                            .child(say(label).to_uppercase()),
+                    )
+                    .child(field_box(look, input.clone()));
+                if let Some(anchor) = view.field_anchor(field) {
+                    row.anchor_scroll(Some(anchor.clone()))
+                } else {
+                    row
+                }
+            };
         parts.push(
             island(look)
                 .flex()
                 .flex_col()
-                .child(field("Username", &view.username))
-                .child(field("Your name", &view.real_name))
-                .child(field("Password", &view.password))
-                .child(field("Repeat the password", &view.again))
+                .child(field(Field::Username, "Username", &view.username))
+                .child(field(Field::RealName, "Your name", &view.real_name))
+                .child(field(Field::Password, "Password", &view.password))
+                .child(field(Field::Again, "Repeat the password", &view.again))
                 .into_any_element(),
         );
         parts.push(
@@ -1185,8 +1201,16 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                                 ),
                         ),
                 )
-                .child(field("Root password", &view.root_password))
-                .child(field("Repeat root password", &view.root_again))
+                .child(field(
+                    Field::RootPassword,
+                    "Root password",
+                    &view.root_password,
+                ))
+                .child(field(
+                    Field::RootAgain,
+                    "Repeat root password",
+                    &view.root_again,
+                ))
                 .child(
                     div()
                         .px(px(ROW_PAD))
@@ -1419,4 +1443,171 @@ fn sheet(
             .on_click(|_, _, cx| cx.stop_propagation())
             .child(body)
     }
+}
+
+/// The wizard's own on-screen keyboard: Denial's bottom panel and keycaps,
+/// slid up from the bottom edge. It sits over the password sheet's modal
+/// layer and keeps the field's focus.
+fn osk_panel(view: &Oobe, cx: &mut Context<Oobe>) -> Stateful<Div> {
+    let look = &view.look;
+    let now = view.now;
+    let osk = &view.osk;
+    let metrics = osk.metrics;
+    let progress = osk.progress(now);
+    let layer = osk.layer;
+    let rows = osk::rows(layer);
+    let count = rows.len();
+    modal_sheet(look)
+        .id("osk")
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(-metrics.panel_height * (1.0 - progress)))
+        .h(px(metrics.panel_height))
+        .flex()
+        .flex_col()
+        .overflow_hidden()
+        .on_mouse_down(MouseButton::Left, |_, window, _| {
+            window.prevent_default();
+        })
+        .child(
+            div()
+                .flex_none()
+                .h(px(metrics.handle))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    div()
+                        .w(px(36.))
+                        .h(px(4.))
+                        .rounded_full()
+                        .bg(color(look.palette.foreground, 0.24)),
+                ),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(metrics.row_gap))
+                .px(px(metrics.pad_x))
+                .pt(px(metrics.pad_top))
+                .pb(px(metrics.pad_bottom))
+                .children(rows.iter().enumerate().map(|(row_ix, row)| {
+                    let side = metrics.row_side(row);
+                    div()
+                        .flex()
+                        .flex_none()
+                        .items_stretch()
+                        .gap(px(metrics.key_gap))
+                        .h(px(metrics.row_height(row_ix, count)))
+                        .pl(px(side))
+                        .pr(px(side))
+                        .children(
+                            row.keys.iter().enumerate().map(|(key_ix, key)| {
+                                osk_key(view, metrics, row_ix, key_ix, *key, cx)
+                            }),
+                        )
+                })),
+        )
+}
+
+fn osk_key(
+    view: &Oobe,
+    metrics: OskMetrics,
+    row_ix: usize,
+    key_ix: usize,
+    key: Key,
+    cx: &mut Context<Oobe>,
+) -> Stateful<Div> {
+    let look = &view.look;
+    let fg = look.palette.foreground;
+    let sec = look.palette.secondary;
+    let control = key.control_kind();
+    let shift = view.osk.shift;
+    let locked = control == Some(Control::Shift) && shift == Shift::Locked;
+    let selected = control == Some(Control::Shift) && shift.active();
+    let ink = if locked {
+        look.on_accent
+    } else if selected {
+        look.accent_text
+    } else if control.is_some() {
+        sec
+    } else {
+        fg
+    };
+    let background = if locked {
+        solid(look.accent)
+    } else if selected {
+        color(look.accent, 0.24)
+    } else if control == Some(Control::Space) {
+        color(fg, 0.14)
+    } else if control.is_some() {
+        color(fg, 0.04)
+    } else {
+        control_fill(look)
+    };
+    let pressed = if locked {
+        solid(lerp_rgb(look.accent, fg, PRESSED_FILL))
+    } else if selected {
+        color(look.accent, 0.34)
+    } else {
+        color(fg, PRESSED_FILL)
+    };
+    let content: AnyElement = match control {
+        Some(Control::Shift) => {
+            icon(Icon::ArrowUp, px(metrics.icon_size), solid(ink)).into_any_element()
+        }
+        Some(Control::Backspace) => {
+            icon(Icon::Backspace, px(metrics.icon_size), solid(ink)).into_any_element()
+        }
+        Some(Control::Space) => div()
+            .w(px(metrics.space_bar_w))
+            .h(px(metrics.space_bar_h))
+            .rounded_full()
+            .bg(color(ink, 0.75))
+            .into_any_element(),
+        Some(Control::Enter) => say("Enter").into_any_element(),
+        Some(Control::Symbols) => say("?123").into_any_element(),
+        Some(Control::ExtraSymbols) => say("=<").into_any_element(),
+        Some(Control::Letters) => say("ABC").into_any_element(),
+        None => say(key.text(shift).unwrap_or("")).into_any_element(),
+    };
+    let id = SharedString::from(format!(
+        "osk-{}-{}-{}",
+        view.osk.layer.index(),
+        row_ix,
+        key_ix
+    ));
+    div()
+        .id(id)
+        .flex_grow(key.flex())
+        .flex_basis(px(0.))
+        .min_w_0()
+        .rounded(control_radius(look))
+        .bg(background)
+        .text_color(solid(ink))
+        .text_size(px(if control.is_some() {
+            metrics.shortcut_text
+        } else {
+            metrics.key_text
+        }))
+        .font_weight(if control.is_some() {
+            FontWeight::SEMIBOLD
+        } else {
+            FontWeight::MEDIUM
+        })
+        .flex()
+        .items_center()
+        .justify_center()
+        .active(move |s| s.bg(pressed))
+        .on_mouse_down(
+            MouseButton::Left,
+            cx.listener(move |view, _, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+                view.press_osk_key(key, window, cx);
+            }),
+        )
+        .child(content)
 }

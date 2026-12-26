@@ -40,7 +40,7 @@
 
 - `0001-greeter-compositor-and-osk.md`：greeter 的合成器宿主（cage / sway / 专用
   最小合成器 / 复用 Denial 登录形态）与登录前软键盘方案（如何复用已有 OSK 而不是
-  新写键盘）。
+  新写键盘）；OOBE 的内置 OSK 例外见 0008。
 - `0002-greeter-auth-session-security.md`：greeter 的认证与会话模型（greetd IPC
   边界、PAM 由 greetd 处理、会话白名单、用户发现、logind 电源、凭据生命周期与
   清零、崩溃转储 / 日志安全、最低 greetd 版本）。
@@ -55,3 +55,6 @@
   固定方式、本地覆盖方式与升级节奏。
 - `0007-shared-crate-boundaries.md`：第一批共享 crate（config / config-gpui /
   platform / greetd 等）的拆分与命名边界。
+- `0008-oobe-builtin-osk.md`：已决定，见 [0008-oobe-builtin-osk.md](0008-oobe-builtin-osk.md)
+  ——OOBE 内置 GPUI 软键盘（照 Denial 软键盘实现，仅 ASCII / 数字 / 符号，无中文
+  IME），作为“禁止内嵌 OSK”规则的例外；不再依赖宿主提供 text-input-v3 OSK。
