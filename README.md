@@ -34,7 +34,10 @@ Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
 > 状态：已建立根 Cargo workspace，并落地第一个组件——OOBE 首次启动向导
 > （`greeters/oobe/`，二进制 `denial-oobe`）、其 root 系统服务
 > （`greeters/oobe-service/`，`org.denialwm.Oobe1`）与共享协议 crate
-> （`crates/denial-greeter-oobe-protocol/`）。尚未做视觉验证；`tools/` 脚本待补。
+> （`crates/denial-greeter-oobe-protocol/`）。已做触控适配（触控目标、惯性滚动、
+> 键盘 inset 避让），但尚未实际上机验证、未做视觉验证；登录前没有软键盘（OSK），
+> 需要宿主合成器提供；`tools/` 脚本待补。移植到第三方 Linux 发行版的步骤与已知
+> 缺口见 [`greeters/oobe/README.md`](greeters/oobe/README.md)。
 
 ## 文档
 

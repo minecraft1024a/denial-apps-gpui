@@ -7,7 +7,7 @@
 //! The Wi-Fi networks are an `island_list`, so a place with a hundred
 //! networks in range scrolls as smoothly as one with five.
 
-use denial_look::mobile::{CONTENT_EDGE, GESTURE_INSET, ISLAND_GAP, TOUCH};
+use denial_look::mobile::{CONTENT_EDGE, ISLAND_GAP, TOUCH, bottom_inset};
 use denial_look::motion::DIM_ALPHA;
 use denial_look::{
     CONTROL_FILL, INSET, Look, PRESSED_FILL, ease_out_cubic, lerp_rgb, nested_radius,
@@ -16,7 +16,7 @@ use denial_look_gpui::input::TextInput;
 use denial_look_gpui::motion::sprung;
 use denial_look_gpui::{
     Icon, Item, Segment, backing, chip, color, control_fill, control_radius, icon, island,
-    island_list, keep_count, modal_island, modal_layer, say, solid,
+    island_list, keep_count, modal_island, modal_layer, modal_sheet, say, solid,
 };
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, SharedString, Stateful,
@@ -50,19 +50,20 @@ struct Layout {
     inset: f32,
     bottom: f32,
     column: f32,
+    keyboard: f32,
 }
 
 impl Layout {
-    fn of(window: &Window) -> Self {
+    fn of(window: &Window, keyboard: f32) -> Self {
         let viewport = window.viewport_size();
         let width = f32::from(viewport.width);
         let height = f32::from(viewport.height);
-        let compact = width < 600.0 || height > width;
+        let compact = width < 600.0 || height > width || height < 600.0;
         let inset = if compact { CONTENT_EDGE } else { INSET };
         let bottom = if compact {
-            GESTURE_INSET.max(inset)
+            bottom_inset(keyboard)
         } else {
-            inset
+            inset + keyboard
         };
         let column = (width - 2.0 * inset).clamp(0.0, COLUMN);
         Self {
@@ -70,6 +71,7 @@ impl Layout {
             inset,
             bottom,
             column,
+            keyboard,
         }
     }
 }
@@ -82,7 +84,7 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
     let (dx, dy) = view.step_enter.offset(now);
     let op = view.step_enter.opacity(now);
     let launch = view.launch;
-    let layout = Layout::of(window);
+    let layout = Layout::of(window, view.keyboard.height(now));
 
     let body: AnyElement = match step {
         Step::Wifi => wifi_body(view, layout, cx).into_any_element(),
@@ -122,6 +124,7 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
                 .replay_scroll(|_, _, _| false)
                 .id("step-scroll")
                 .overflow_y_scroll()
+                .restrict_scroll_to_axis()
                 .child(page)
                 .into_any_element()
         }
@@ -157,30 +160,30 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
 
     if let Some(network) = view.sheet.shown().cloned() {
         let progress = view.sheet.progress(now);
-        let sheet_dy = (1.0 - progress) * 18.0;
-        root.child(
-            modal_layer(DIM_ALPHA)
+        let dim_click = div()
+            .id("sheet-dim")
+            .absolute()
+            .inset_0()
+            .when(view.sheet.is_open(), |d| {
+                d.on_click(cx.listener(|view, _, window, cx| view.dismiss_sheet(window, cx)))
+            });
+        let layer = if layout.compact {
+            modal_layer(DIM_ALPHA * progress)
+                .flex()
+                .flex_col()
+                .justify_end()
+                .child(dim_click)
+                .child(sheet(view, network, layout, progress, cx))
+        } else {
+            modal_layer(DIM_ALPHA * progress)
                 .flex()
                 .items_center()
                 .justify_center()
-                .id("sheet-dim")
-                .opacity(progress)
-                .on_mouse_down(
-                    gpui::MouseButton::Left,
-                    cx.listener(|view, _, _, cx| {
-                        cx.stop_propagation();
-                        view.dismiss_sheet(cx);
-                    }),
-                )
-                .child(
-                    div()
-                        .relative()
-                        .top(px(sheet_dy))
-                        .flex()
-                        .child(sheet(view, network, layout, cx)),
-                ),
-        )
-        .into_any_element()
+                .pb(px(layout.keyboard))
+                .child(dim_click)
+                .child(sheet(view, network, layout, progress, cx))
+        };
+        root.child(layer).into_any_element()
     } else {
         root.into_any_element()
     }
@@ -511,6 +514,7 @@ struct RowSpec {
 /// mark when it is chosen.
 fn row(
     look: &Look,
+    layout: Layout,
     spec: RowSpec,
     cx: &mut Context<Oobe>,
     action: impl Fn(&mut Oobe, &mut Window, &mut Context<Oobe>) + 'static,
@@ -544,6 +548,7 @@ fn row(
     };
     div()
         .id(id)
+        .min_h(px(TOUCH))
         .px(px(ROW_PAD))
         .py(px(12.))
         .flex()
@@ -551,8 +556,9 @@ fn row(
         .gap(px(ROW_GAP))
         .when(first, |d| d.rounded_t(px(radius)))
         .when(last, |d| d.rounded_b(px(radius)))
-        .cursor_pointer()
-        .hover(move |s| s.bg(hovered))
+        .when(!layout.compact, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(hovered))
+        })
         .active(move |s| s.bg(pressed))
         .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
             cx.stop_propagation();
@@ -617,6 +623,7 @@ fn language_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<Any
     for (ix, language) in languages.iter().enumerate() {
         language_island = language_island.child(row(
             look,
+            layout,
             RowSpec {
                 id: SharedString::from(format!("language-{ix}")),
                 glyph: Some(Icon::Language),
@@ -650,6 +657,7 @@ fn language_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<Any
     for (ix, zone) in zones.iter().enumerate() {
         zones_island = zones_island.child(row(
             look,
+            layout,
             RowSpec {
                 id: SharedString::from(format!("zone-{ix}")),
                 glyph: None,
@@ -757,6 +765,7 @@ fn wifi_body(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
         .child(
             button(
                 look,
+                layout,
                 "wifi-scan",
                 "Scan again",
                 false,
@@ -782,14 +791,14 @@ fn wifi_body(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
         0.0,
         0.0,
         cx,
-        |view, ix, _window, cx| {
+        move |view, ix, _window, cx| {
             let Some(network) = view.flow.wifi.state.networks.get(ix).cloned() else {
                 return Item::None;
             };
             let count = view.flow.wifi.state.networks.len();
             let chosen = view.flow.wifi.state.connected.as_deref() == Some(network.name.as_str());
             let (row_op, row_dy) = row_enter(view, ix);
-            let row = network_row(view, ix, network, chosen, cx)
+            let row = network_row(view, layout, ix, network, chosen, cx)
                 .relative()
                 .top(px(row_dy))
                 .opacity(row_op);
@@ -849,6 +858,7 @@ fn row_enter(view: &Oobe, ix: usize) -> (f32, f32) {
 
 fn network_row(
     view: &Oobe,
+    layout: Layout,
     ix: usize,
     network: Network,
     chosen: bool,
@@ -863,6 +873,7 @@ fn network_row(
     let count = view.flow.wifi.state.networks.len();
     row(
         look,
+        layout,
         RowSpec {
             id: SharedString::from(format!("network-{ix}-{}", network.name)),
             glyph: Some(glyph),
@@ -895,6 +906,7 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
     let action = match &view.flow.updates {
         Updates::Idle => Some(button(
             look,
+            layout,
             "updates-start",
             "Update now",
             true,
@@ -904,6 +916,7 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
         )),
         Updates::Failed(_) => Some(button(
             look,
+            layout,
             "updates-retry",
             "Try again",
             false,
@@ -1230,8 +1243,10 @@ fn field_box(look: &Look, input: gpui::Entity<TextInput>) -> Div {
 }
 
 /// A labelled button inside an island; not live shows faint and does nothing.
+#[allow(clippy::too_many_arguments)]
 fn button(
     look: &Look,
+    layout: Layout,
     id: &'static str,
     label: impl Into<SharedString>,
     accent: bool,
@@ -1275,8 +1290,9 @@ fn button(
         return button.opacity(0.5);
     }
     button
-        .cursor_pointer()
-        .hover(move |s| s.bg(under))
+        .when(!layout.compact, |d| {
+            d.cursor_pointer().hover(move |s| s.bg(under))
+        })
         .active(move |s| s.bg(pressed))
         .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
             cx.stop_propagation();
@@ -1298,6 +1314,7 @@ fn commands(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
     let back = (view.flow.at > 0).then(|| {
         button(
             look,
+            layout,
             "back",
             "Previous",
             false,
@@ -1309,6 +1326,7 @@ fn commands(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
     let has_back = back.is_some();
     let onward = button(
         look,
+        layout,
         "next",
         view.flow.onward(),
         true,
@@ -1325,21 +1343,20 @@ fn commands(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
         .child(command(onward))
 }
 
-/// The password sheet for a secured network.
-fn sheet(view: &Oobe, network: Network, layout: Layout, cx: &mut Context<Oobe>) -> Stateful<Div> {
+/// The password sheet for a secured network: a bottom sheet on phones,
+/// riding on the keyboard, and a centred island on the desktop.
+fn sheet(
+    view: &Oobe,
+    network: Network,
+    layout: Layout,
+    progress: f32,
+    cx: &mut Context<Oobe>,
+) -> Stateful<Div> {
     let look = &view.look;
-    modal_island(look)
-        .w(px(420.))
-        .max_w(px(layout.column))
-        .p(px(ROW_PAD))
+    let body = div()
         .flex()
         .flex_col()
         .gap(px(12.))
-        .id("wifi-sheet")
-        .on_mouse_down(
-            gpui::MouseButton::Left,
-            cx.listener(|_, _, _, cx| cx.stop_propagation()),
-        )
         .child(
             div()
                 .text_size(px(18.))
@@ -1357,15 +1374,17 @@ fn sheet(view: &Oobe, network: Network, layout: Layout, cx: &mut Context<Oobe>) 
                 .gap(px(10.))
                 .child(button(
                     look,
+                    layout,
                     "sheet-cancel",
                     "Cancel",
                     false,
                     true,
                     cx,
-                    |view, _, cx| view.dismiss_sheet(cx),
+                    |view, window, cx| view.dismiss_sheet(window, cx),
                 ))
                 .child(button(
                     look,
+                    layout,
                     "sheet-join",
                     "Join",
                     true,
@@ -1373,5 +1392,31 @@ fn sheet(view: &Oobe, network: Network, layout: Layout, cx: &mut Context<Oobe>) 
                     cx,
                     |view, window, cx| view.submit_wifi_password(window, cx),
                 )),
-        )
+        );
+    if layout.compact {
+        modal_sheet(look)
+            .id("wifi-sheet")
+            .w_full()
+            .relative()
+            .top(px(18.0 * (1.0 - progress)))
+            .opacity(progress)
+            .px(px(ROW_PAD))
+            .pt(px(ROW_PAD))
+            .pb(px(bottom_inset(layout.keyboard) + 8.0))
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(body)
+    } else {
+        modal_island(look)
+            .id("wifi-sheet")
+            .w(px(420.))
+            .max_w(px(layout.column))
+            .p(px(ROW_PAD))
+            .flex()
+            .flex_col()
+            .relative()
+            .top(px(18.0 * (1.0 - progress)))
+            .opacity(progress)
+            .on_click(|_, _, cx| cx.stop_propagation())
+            .child(body)
+    }
 }

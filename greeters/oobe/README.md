@@ -9,6 +9,22 @@ Denial 的首次启动向导（OOBE）：在设备还没有任何用户时运行
 两者并存、不重叠。OOBE 面向“设备还没有用户”的第一次开机；新用户首次登录后，
 Denial Welcome 仍会按自己的标记运行。
 
+## 已知限制（请先读）
+
+- **没有实际上机验证**：目前只通过了单元测试与 `--offline` 离线演示，没有在真实
+  greetd + PAM + systemd + D-Bus 的测试机或 VM 上跑过完整首次开机，也没有做
+  视觉验收。请先在可丢弃的 VM / 测试镜像里验证，不要直接装到日常系统。
+- **没有登录前软键盘（OSK）**：登录前没有 Denial shell，Denial 自带的屏幕键盘不会
+  运行。OOBE 本身已经做了触控适配（见“触控适配”），输入框使用
+  `denial_look_gpui::input`（Wayland `text-input-v3`），只负责文本输入协议，不自带
+  键盘，也不允许在应用里内嵌键盘。有物理键盘的设备可以直接输入；纯触屏设备需要
+  宿主合成器提供 text-input-v3 屏幕键盘，否则无法输入 Wi-Fi 密码、用户名与密码。
+  登录前软键盘方案属于 ADR-0001（上游 Denial，尚未落地）。
+- **合成器宿主尚未提供**：`denial-oobe` 是 Wayland 客户端，只需要一个 Wayland
+  display；`packaging/greetd.toml` 里的 `denial-greeter-host` 是 ADR-0001 的宿主
+  入口占位，本仓库不提供。移植方需要自备登录前 Wayland 宿主（或临时用
+  cage / sway 等，自行承担风险）。
+
 ## 步骤
 
 | 步骤 | 做什么 | 依赖 |
@@ -37,7 +53,16 @@ Denial Welcome 仍会按自己的标记运行。
 - 账号步骤创建第一个管理员账号，并可选择设置 root 密码（留空保持 root 锁定）；
   root 密码与新用户密码一样只经内存传给 `org.denialwm.Oobe1`，不落盘、不日志。
 - greetd 配置示例见 [`packaging/greetd.toml`](packaging/greetd.toml)。
-- 界面按窗口尺寸适配：竖屏 / 窄窗口使用移动端边距与底部手势安全区、紧凑步骤条和全宽按钮；同时使用 `under_status_bar` 处理状态栏安全区。
+- 界面按窗口尺寸适配：竖屏 / 窄窗口 / 矮窗口使用移动端边距与底部手势安全区、紧凑步骤条和全宽按钮；同时使用 `under_status_bar` 处理状态栏安全区。
+- **触控适配**：所有可点的行与按钮至少 `TOUCH`（48 lp）高；触屏紧凑布局不启用
+  sticky hover，只保留按压反馈；滚动区域走 GPUI fork 的触摸 / fling / cancel
+  手势（`restrict_scroll_to_axis`、`cull_offscreen`、`replay_scroll`），Wi-Fi 列表
+  用 `island_list` 虚拟化；通过 `Window::handle_keyboard_inset` /
+  `observe_keyboard_inset` 避让软键盘，高度和动画时长取自宿主的
+  `inset(height, duration)` 事件（不写死），底部命令区与 Wi-Fi 密码 sheet 随键盘
+  抬升（手机上密码 sheet 是底部 sheet），步骤内容区收缩并保持可滚动；Back /
+  关闭 sheet 先收起键盘并让字段失焦，用户把键盘拖下后字段也失焦，再点一次即可
+  重新弹出。OSK 本身仍由宿主提供，见“已知限制”。
 - 动效：步骤前进 / 后退方向滑动切换（含 Wi-Fi 步骤）、步骤条滑块弹簧跟随、Wi-Fi 列表逐行错峰进入、选中标记弹簧淡入、更新进度条弹簧推进、Wi-Fi 密码 sheet 打开 / 关闭过渡、忙碌状态图标呼吸脉冲；全部尊重 reduced motion。
 - **离线演示模式**：`denial-oobe --offline` 在进程内使用本地假服务（不连系统总线、
   不调用 `useradd` / `chpasswd`、不碰 Wi-Fi 管理器或 greetd），可以在普通 Wayland
@@ -82,6 +107,130 @@ OOBE 自身以 `greeter` 用户运行，创建用户、设置系统语言 / 时�
 密码只在内存中：账号步骤提交时把密码交给服务，随后清空界面字段与 `Flow` 中的
 副本；服务通过 `chpasswd` 的 stdin 写入，不进入 argv、环境变量、日志或磁盘上的
 其他位置。
+
+## 移植到第三方 Linux 发行版
+
+把 OOBE 接到一个非 Denial 发行版上，需要打包两个二进制、一个 root 系统服务，
+并准备 greetd、`greeter` 用户与一个能跑 Wayland 客户端的登录前宿主。先看上面的
+“已知限制”：**没有实际上机验证**，也**没有软键盘**。
+
+### 1. 构建与安装
+
+工具链固定 Rust `1.98.0`（edition 2024）；`Cargo.toml` 用 git commit 固定
+`denialwm/gpui` 与 `denialwm/denial-apps` 依赖，发行版打包时建议 `cargo vendor`
+或预先拉取，避免构建环境无网络。
+
+```sh
+cargo build --release -p denial-oobe -p denial-oobe-service
+
+install -Dm755 target/release/denial-oobe /usr/bin/denial-oobe
+install -Dm755 target/release/denial-oobe-service /usr/bin/denial-oobe-service
+install -Dm644 greeters/oobe-service/packaging/denial-oobe-service.service \
+  /usr/lib/systemd/system/denial-oobe-service.service
+install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.service \
+  /usr/share/dbus-1/system-services/org.denialwm.Oobe1.service
+install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.conf \
+  /usr/share/dbus-1/system.d/org.denialwm.Oobe1.conf
+```
+
+`denial-oobe-service` 由 D-Bus 按需激活，不需要手动 `systemctl enable`。不要放宽
+`org.denialwm.Oobe1.conf` 或服务内的调用方校验：它只接受 `greeter` 用户。
+
+### 2. 用户、greetd 与 PAM
+
+- 系统里必须有 `greeter` 用户（greetd 的默认 greeter 用户）。服务从 `/etc/passwd`
+  读取 `greeter` 的 uid，并通过 `GetConnectionUnixUser` 校验 D-Bus 调用方；换用户名
+  需要同时改服务代码与总线策略，默认不支持。
+- 安装 greetd，并让 PAM（通常是 `/etc/pam.d/greetd`）能认证本地密码账号（例如
+  `pam_unix`）。OOBE 最后通过 greetd IPC 做 `create_session`，最多回答一次
+  `secret` 询问（用账号步骤刚设置的密码），然后 `start_session` 启动
+  `finish.command`；第二次 `secret` 询问直接失败。
+- 准备登录前 Wayland 宿主，以 `greeter` 用户启动 `/usr/bin/denial-oobe`，并保留
+  greetd 传入的 `GREETD_SOCK`。示例见
+  [`packaging/greetd.toml`](packaging/greetd.toml)；把其中的
+  `denial-greeter-host` 换成你的宿主入口（ADR-0001 的上游入口尚未落地）。
+- 纯触屏设备还需要宿主提供 text-input-v3 屏幕键盘；若宿主不实现
+  `denial_insets_manager_v1` v2 的 keyboard inset，OOBE 无法获知键盘高度，只能
+  依赖合成器自己抬升或缩放窗口。
+- **什么时候进入 OOBE**：OOBE 自己不写首次启动标记，也不修改 greetd 配置（它只以
+  `greeter` 用户运行）。注意 greetd 的 `initial_session` 是“每次开机只跑一次”，
+  不是“仅首次安装才跑”。推荐在 `default_session` 用发行版包装脚本判断系统里是否
+  已有普通用户（或你自己的首次启动标记）：没有就启动宿主 + `denial-oobe`，有就
+  启动正常的 Denial 登录管理器。OOBE 完成后 greetd 会直接进入新用户会话；注销后
+  greetd 回到 `default_session`，此时应切到正常 greeter，否则会再次进入 OOBE。
+
+### 3. 运行时依赖
+
+| 能力 | 需要什么 | 缺失 / 不可用时 |
+| --- | --- | --- |
+| 启动会话 | greetd（`GREETD_SOCK`）+ PAM 本地密码认证 | 最后一步无法启动会话 |
+| 显示 | Wayland display；文本输入 `text-input-v3`；纯触屏需要宿主提供 OSK（可选 `denial-keyboard-inset-v1` 避让） | 无法运行；无 OSK 时触屏无法输入 |
+| 语言、时区 | systemd-localed（`org.freedesktop.locale1`）与 timedated（`org.freedesktop.timedate1`） | 服务返回 `unavailable`，步骤可继续 |
+| Wi-Fi | NetworkManager 或 iwd（系统总线） | 步骤显示 Wi-Fi 不可用，可继续 |
+| 更新（可选） | Denial 的 `org.denialwm.Packages1` | 显示不可用，可跳过 |
+| 创建账号 | `useradd` / `userdel` / `chpasswd`（shadow-utils）与 `/usr/share/zoneinfo` | 账号步骤失败 |
+| 启动的会话 | `finish.command` 指向的会话启动器（默认 `/usr/bin/denial-session`，必须是绝对路径） | 无法进入桌面 |
+
+Wi-Fi 由 `greeter` 用户直接调用系统总线上的 NetworkManager / iwd；登录前没有
+polkit agent，不能依赖交互授权。Denial 镜像默认允许 `greeter` 调用它们，其它发行版
+需要确认自己的 D-Bus / polkit 规则允许（NetworkManager 的 Device、Device.Wireless、
+AccessPoint 与 Settings.Connection / AddAndActivateConnection2，或 iwd 的 Device、
+Station、Network 与 AgentManager / Agent 接口）。
+
+### 4. 系统配置
+
+配置文件为 `$XDG_CONFIG_DIRS/denial-oobe/config.toml`（未设置 `XDG_CONFIG_DIRS`
+时按 `/etc/denial-oobe/config.toml`），由管理员维护，OOBE 只读。最小配置：
+
+```toml
+schema_version = 1
+```
+
+没有无线网卡或没有 Denial 包服务的发行版可以关闭对应步骤：
+
+```toml
+schema_version = 1
+
+[steps]
+wifi = false
+updates = false
+
+[account]
+shell = "/bin/bash"
+groups = ["wheel", "video", "input", "audio"]
+
+[finish]
+command = "/usr/bin/denial-session"
+```
+
+`schema_version` 必须显式为 `1`；`steps.account` 不能关闭；非法字段值按字段回退
+默认值并告警，未知键保留并告警。完整字段见 [`config.schema.json`](config.schema.json)。
+
+### 5. 先在普通桌面试玩
+
+```sh
+./target/release/denial-oobe --offline
+```
+
+离线演示在进程内使用假服务，不连系统总线、不调用 `useradd` / `chpasswd`、不碰
+Wi-Fi 管理器或 greetd，可以以普通用户在任意 Wayland 会话下看完整 5 步流程；它
+仍然读取系统配置。它**不能**验证 greetd、PAM、D-Bus 策略、真实账号创建、真实
+Wi-Fi / 更新或会话启动。
+
+不要在真实模式下拿日常系统试：真实模式会连系统总线、请求 root 服务并尝试通过
+greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进行。
+
+### 6. 上机验证清单
+
+- [ ] 首次开机进入 OOBE，各步骤前进 / 后退与竖屏 / 横屏布局正常（视觉由人验收）
+- [ ] 语言、时区设置实际生效
+- [ ] Wi-Fi 扫描与连接（开放网络与加密网络）
+- [ ] 更新可跳过，也可执行；没有 `org.denialwm.Packages1` 时显示不可用并可继续
+- [ ] 创建的第一个用户可登录；root 密码留空时 root 仍锁定，填写后可 `su`
+- [ ] 完成后 greetd 直接进入新用户会话；注销 / 重启后进入正常登录管理器，而不是
+      再次进入 OOBE
+- [ ] 非 `greeter` 用户调用 `org.denialwm.Oobe1` 被拒绝
+- [ ] 纯触屏设备：宿主合成器提供 text-input-v3 屏幕键盘（当前默认没有）时，确认点字段能弹出键盘、键盘弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、列表惯性滚动正常
 
 ## 模块
 

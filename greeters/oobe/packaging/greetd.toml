@@ -9,6 +9,11 @@
 # the command below is the host entry that runs denial-oobe as its client.
 # Until that entry lands, run denial-oobe as a normal window under any
 # Wayland compositor for development (without greetd).
+#
+# This file is only the first-boot shape. denial-oobe runs as `greeter` and
+# writes no first-boot marker, so the distribution must switch default_session
+# to its normal greeter (or check for an existing user in a wrapper) once the
+# first user exists; greetd's initial_session is per boot, not per install.
 
 [terminal]
 vt = 1

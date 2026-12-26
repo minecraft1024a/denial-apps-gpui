@@ -14,14 +14,14 @@ pub mod greeting;
 use std::sync::Arc;
 use std::time::Instant;
 
-use denial_look::{Look, Spring, springs};
+use denial_look::{Look, Spring, Tween, springs};
 use denial_look_gpui::input::{Submitted, TextInput};
 use denial_look_gpui::motion::{ContentEnter, Indicator, Launch, Overlay};
 use denial_look_gpui::{list_state, zoom_app};
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, KeyBinding,
-    Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds, WindowOptions,
-    actions, px, size,
+    KeyboardInset, Subscription, TitlebarOptions, Window, WindowBackgroundAppearance, WindowBounds,
+    WindowOptions, actions, px, size,
 };
 use gpui_platform::application;
 
@@ -46,6 +46,29 @@ pub(crate) fn give_password(password: String) {
 /// Takes the password out, leaving nothing behind.
 pub(crate) fn take_password() -> Option<String> {
     PASSWORD.lock().unwrap().take()
+}
+
+/// How much of the window the on-screen keyboard covers, in lp, as the host
+/// moves it from `from` to `to` over `motion`.
+pub struct Keyboard {
+    from: f32,
+    to: f32,
+    motion: Tween,
+}
+
+impl Keyboard {
+    /// The height now, decelerating like the host's keyboard.
+    pub fn height(&self, now: Instant) -> f32 {
+        denial_look::lerp(
+            self.from,
+            self.to,
+            denial_look::ease_out_cubic(self.motion.progress(now)),
+        )
+    }
+
+    fn running(&self, now: Instant) -> bool {
+        self.motion.running(now)
+    }
 }
 
 /// What the wizard has to work with.
@@ -103,8 +126,10 @@ pub struct Oobe {
     pub greeting: Greeting,
     /// Height of the shell's status bar when the compositor keeps one.
     pub status_top: f32,
-    /// Keeps the status bar subscription alive.
-    _insets: Option<Subscription>,
+    /// The on-screen keyboard inset, animated over the host's motion.
+    pub keyboard: Keyboard,
+    /// Keeps the status bar and keyboard subscriptions alive.
+    _subscriptions: Vec<Subscription>,
     pub now: Instant,
 }
 
@@ -178,6 +203,17 @@ impl Oobe {
         let update_progress = look.spring(springs::SETTLE, 0.0);
         let (status_top, insets) =
             denial_look_gpui::under_status_bar(window, cx, |view| &mut view.status_top);
+        let mut subscriptions: Vec<Subscription> = insets.into_iter().collect();
+        if window.handle_keyboard_inset() {
+            subscriptions.push(cx.observe_keyboard_inset(window, |view, window, cx| {
+                view.keyboard_moved(window.keyboard_inset(), window, cx)
+            }));
+        }
+        let keyboard = Keyboard {
+            from: 0.0,
+            to: 0.0,
+            motion: look.tween(0),
+        };
         let view = Self {
             focus: cx.focus_handle(),
             look,
@@ -203,13 +239,51 @@ impl Oobe {
             created_at: None,
             greeting: Greeting::start(now),
             status_top,
-            _insets: insets,
+            keyboard,
+            _subscriptions: subscriptions,
             now,
         };
         view.listen(window, cx);
         view.read_wireless(cx);
         window.focus(&view.focus, cx);
         view
+    }
+
+    /// Follows the on-screen keyboard to its new height, over the host's
+    /// motion there. When the user puts the keyboard away, the field lets go
+    /// of focus so a tap brings it back.
+    fn keyboard_moved(
+        &mut self,
+        inset: KeyboardInset,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let now = Instant::now();
+        let current = self.keyboard.height(now);
+        if inset.height == px(0.) && self.keyboard.to > 0.0 {
+            window.focus(&self.focus, cx);
+        }
+        self.keyboard = Keyboard {
+            from: current,
+            to: f32::from(inset.height),
+            motion: self.look.tween(inset.duration.as_millis() as u64),
+        };
+        cx.notify();
+    }
+
+    /// Whether one of the wizard's text fields has focus.
+    fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        [
+            &self.username,
+            &self.real_name,
+            &self.password,
+            &self.again,
+            &self.root_password,
+            &self.root_again,
+            &self.wifi_password,
+        ]
+        .iter()
+        .any(|field| field.read(cx).focus_handle(cx).is_focused(window))
     }
 
     /// Subscribes to the fields: Enter in any of them is Next, and a change
@@ -252,6 +326,7 @@ impl Oobe {
             || self.step_enter.running(self.now)
             || self.step_indicator.running()
             || self.sheet.running(self.now)
+            || self.keyboard.running(self.now)
             || !self.update_progress.at_rest()
             || (self.flow.step() == Step::Welcome && self.greeting.running(&self.look))
             || (self.flow.step() == Step::Wifi
@@ -332,7 +407,8 @@ impl Oobe {
 
     /// Next, as the button and Enter on a field do it.
     pub fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
+        // Leaving the fields lets go of the on-screen keyboard.
+        window.focus(&self.focus, cx);
         if self.flow.step() == Step::Account && !self.flow.account.created {
             self.create_user(cx);
             return;
@@ -347,10 +423,14 @@ impl Oobe {
 
     /// Previous, as the button and Back do it.
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
         if self.sheet.is_visible() {
-            self.sheet.close(&self.look);
-            cx.notify();
+            self.dismiss_sheet(window, cx);
+            return;
+        }
+        // A field with the keyboard up gives up focus first, so Back hides
+        // the keyboard before it leaves the step.
+        if self.is_typing(window, cx) {
+            window.focus(&self.focus, cx);
             return;
         }
         self.nav_dir = -1.0;
@@ -481,11 +561,11 @@ impl Oobe {
 
     /// Joins the network the sheet is for, with the password typed in it.
     pub fn submit_wifi_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = window;
         let Some(network) = self.sheet.active().cloned() else {
             return;
         };
         let password = self.wifi_password.read(cx).text().to_owned();
+        window.focus(&self.focus, cx);
         self.join(network, Some(password), cx);
     }
 
@@ -507,9 +587,10 @@ impl Oobe {
     }
 
     /// Closes the password sheet without joining.
-    pub fn dismiss_sheet(&mut self, cx: &mut Context<Self>) {
+    pub fn dismiss_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.sheet.is_visible() {
             self.sheet.close(&self.look);
+            window.focus(&self.focus, cx);
             cx.notify();
         }
     }
