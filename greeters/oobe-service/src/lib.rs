@@ -10,6 +10,8 @@
 //!   password only on stdin), filter groups that exist.
 //! - [`bus`]: the D-Bus interface, the greeter-only check, the systemd
 //!   locale / time zone calls.
+//! - [`network`]: whether a default route exists, checked before starting
+//!   the package manager.
 //! - [`update`]: detect the distribution's package manager, run its
 //!   fixed non-interactive upgrade, and report its progress.
 //!
@@ -17,6 +19,7 @@
 //! decide everything this service does.
 
 pub mod bus;
+pub mod network;
 pub mod update;
 pub mod users;
 

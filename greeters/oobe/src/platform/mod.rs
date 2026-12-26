@@ -96,6 +96,8 @@ pub enum Update {
     Finished,
     /// No supported package manager was found: skipped, not failed.
     Unavailable,
+    /// There is no network connection: the package manager was not started.
+    Offline,
     /// The update started and failed.
     Failed(String),
 }

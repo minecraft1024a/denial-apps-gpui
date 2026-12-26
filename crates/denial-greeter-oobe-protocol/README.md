@@ -10,8 +10,8 @@
 - 常量：`NAME`（`org.denialwm.Oobe1`）、`PATH`（`/org/denialwm/Oobe1`）、
   `INTERFACE`。
 - `said` 模块：状态词 `ok` / `taken` / `unavailable` / `checking` /
-  `up-to-date` / `finished` / `failed`，以及 `progress <done> <total>`、
-  `output <line>` 与 `failed <why>` 的构造和解析。
+  `up-to-date` / `finished` / `offline` / `failed`，以及
+  `progress <done> <total>`、`output <line>` 与 `failed <why>` 的构造和解析。
 - `terminal_line`：把包管理器输出的一行去掉 ANSI 转义与控制字符、裁剪尾部空白，
   并按字符数截断。
 - 输入校验（OOBE 先检查并显示原因，服务端再检查一次）：

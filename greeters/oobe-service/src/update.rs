@@ -11,7 +11,9 @@
 //! of output (and the fixed command before each step) is also sent as
 //! `output <line>`, cleaned and bounded, for the wizard's command-output
 //! box. A machine with none of the supported managers answers
-//! `unavailable`: the wizard skips the step rather than failing.
+//! `unavailable`, and one with no network connection answers `offline`
+//! without starting the manager; the wizard skips or retries the step
+//! rather than failing.
 
 use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
@@ -23,6 +25,7 @@ use denial_greeter_oobe_protocol::{said, terminal_line};
 use zbus::Connection;
 
 use crate::bus::emit_progress;
+use crate::network;
 
 /// The most characters one output line may carry to the wizard.
 const LOG_LINE_CHARS: usize = 500;
@@ -597,12 +600,16 @@ fn run_manager<R: Runner>(
 
 fn perform<R: Runner>(
     manager: Option<Manager>,
+    online: bool,
     runner: &mut R,
     report: &mut dyn FnMut(&str),
 ) -> String {
     let Some(manager) = manager else {
         return said::UNAVAILABLE.to_owned();
     };
+    if !online {
+        return said::OFFLINE.to_owned();
+    }
     run_manager(&manager, runner, report)
 }
 
@@ -629,11 +636,15 @@ pub fn run(connection: Connection, busy: Arc<AtomicBool>) {
             ),
             None => log::info!("oobe-service: no supported package manager found"),
         }
+        let online = network::available();
+        if manager.is_some() && !online {
+            log::info!("oobe-service: no network connection; not starting the package manager");
+        }
         let mut runner = ProcessRunner;
         let mut report = |status: &str| {
             futures_lite::future::block_on(emit_progress(&connection, status));
         };
-        perform(manager, &mut runner, &mut report)
+        perform(manager, online, &mut runner, &mut report)
     };
     futures_lite::future::block_on(emit_progress(&connection, &status));
 }
@@ -883,7 +894,7 @@ mod tests {
 
     fn run_report(manager: Option<Manager>, runner: &mut FakeRunner) -> (String, Vec<String>) {
         let mut statuses = Vec::new();
-        let status = perform(manager, runner, &mut |status| {
+        let status = perform(manager, true, runner, &mut |status| {
             statuses.push(status.to_owned());
         });
         (status, statuses)
@@ -1025,5 +1036,24 @@ mod tests {
         assert_eq!(status, said::UNAVAILABLE);
         assert!(statuses.is_empty());
         assert!(runner.calls.is_empty());
+    }
+
+    #[test]
+    fn without_network_the_manager_is_not_started() {
+        let mut runner = FakeRunner::new([Ok(vec!["( 1/1) upgrading bash"])]);
+        let mut statuses = Vec::new();
+        let status = perform(
+            Some(manager(Kind::Pacman, "/usr/bin/pacman")),
+            false,
+            &mut runner,
+            &mut |status| statuses.push(status.to_owned()),
+        );
+        assert_eq!(status, said::OFFLINE);
+        assert!(statuses.is_empty());
+        assert!(runner.calls.is_empty(), "no package manager is spawned");
+
+        // No manager still wins over no network: connecting would not help.
+        let status = perform(None, false, &mut runner, &mut |_| {});
+        assert_eq!(status, said::UNAVAILABLE);
     }
 }

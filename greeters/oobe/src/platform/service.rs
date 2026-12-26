@@ -129,6 +129,7 @@ pub fn update_from(status: &str) -> Option<Update> {
         said::UP_TO_DATE => Update::UpToDate,
         said::FINISHED => Update::Finished,
         said::UNAVAILABLE => Update::Unavailable,
+        said::OFFLINE => Update::Offline,
         s if said::failure(s).is_some() => {
             Update::Failed(said::failure(s).unwrap_or_default().to_owned())
         }
@@ -221,6 +222,7 @@ impl Accounts for Service {
                             Update::UpToDate
                                 | Update::Finished
                                 | Update::Unavailable
+                                | Update::Offline
                                 | Update::Failed(_)
                         );
                         let _ = report.send(update).await;
@@ -246,7 +248,11 @@ impl Accounts for Service {
                 };
                 let last = matches!(
                     update,
-                    Update::UpToDate | Update::Finished | Update::Unavailable | Update::Failed(_)
+                    Update::UpToDate
+                        | Update::Finished
+                        | Update::Unavailable
+                        | Update::Offline
+                        | Update::Failed(_)
                 );
                 let _ = report.send(update).await;
                 if last {
@@ -317,6 +323,7 @@ mod tests {
         assert_eq!(update_from(said::UP_TO_DATE), Some(Update::UpToDate));
         assert_eq!(update_from(said::FINISHED), Some(Update::Finished));
         assert_eq!(update_from(said::UNAVAILABLE), Some(Update::Unavailable));
+        assert_eq!(update_from(said::OFFLINE), Some(Update::Offline));
         assert_eq!(
             update_from("failed disk full"),
             Some(Update::Failed("disk full".into()))

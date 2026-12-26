@@ -53,6 +53,11 @@ polkit agent 的问题对它不适用。用户要求彻底去掉对 `org.denialw
   `total == 0` 表示包管理器不报告总数：pacman / apk 解析 `(n/m)` 报告真实计数，
   apt / dnf / zypper / xbps 在检测到实际升级工作时报告 `progress 0 0`，OOBE 显示
   不定进度条。
+- 启动包管理器前先检查网络连接：读取 `/proc/net/route` 与
+  `/proc/net/ipv6_route`，存在非回环默认路由才算有网络。没有网络时返回
+  `offline`，不启动任何包管理器；OOBE 显示“未连接网络”并提供重试 / 暂时跳过。
+  这里只判断路由，不探测 DNS 或外网；有路由但镜像不可达时仍由包管理器报告
+  `failed`。
 - 每个步骤开始前发一条 `output $ <命令>`，并把包管理器 stdout / stderr 的每一行
   去掉 ANSI 转义与控制字符、限制 500 字符后以 `output <line>` 流式发给向导。OOBE
   的更新步骤提供可展开 / 收起的“命令输出”框，用 GPUI `list` 虚拟化显示最近 1000 行，
@@ -67,17 +72,20 @@ polkit agent 的问题对它不适用。用户要求彻底去掉对 `org.denialw
 - 依赖：根 `Cargo.toml` 与 `greeters/oobe-service/Cargo.toml` 移除
   `denial-packages`；`denial-look` / `denial-look-gpui` 仍按基线复用，GPUI 基线不变。
 - 协议：`crates/denial-greeter-oobe-protocol` 的 `progress` 文档明确 `total = 0`
-  的含义，新增 `output <line>` 与 `terminal_line` 清理函数；状态词与校验规则不变。
-- 服务：`greeters/oobe-service/src/update.rs` 重写为“发行版检测 + 固定命令 + 输出
-  解析 / 清理 + 进程运行器”；`bus.rs` 的 `UpdatePackages` 不再依赖 D-Bus 转发。
+  的含义，新增 `offline`、`output <line>` 与 `terminal_line` 清理函数；状态词与
+  校验规则不变。
+- 服务：`greeters/oobe-service/src/update.rs` 重写为“发行版检测 + 网络检查 + 固定
+  命令 + 输出解析 / 清理 + 进程运行器”，新增 `network.rs`；`bus.rs` 的
+  `UpdatePackages` 不再依赖 D-Bus 转发。
 - OOBE：更新步骤在 `total == 0` 时显示不定进度条、不显示 `done / total`；
   “不可用”文案改为“未找到受支持的包管理器”；新增 `UpdateLog` 与可折叠的命令
-  输出框。
+  输出框，以及 `Updates::Offline` 状态与“未连接网络”提示、重试 / 跳过。
 - 文档：更新 ADR-0003 的更新后端说明、`docs/architecture.md`、`docs/reuse.md`、
   `greeters/README.md`、`greeters/oobe/README.md`、
   `greeters/oobe-service/README.md` 与两个 `config.schema.json` 的描述。
 - 测试：发行版检测、命令构造、进度解析、输出清理与截断、失败摘要、刷新/升级失败、
-  不可用等都在 `update.rs` 用 fake runner 单测；OOBE 单测覆盖日志缓冲、`output`
+  不可用、无网络不启动包管理器、IPv4 / IPv6 默认路由解析等都在 `update.rs` /
+  `network.rs` 单测；OOBE 单测覆盖日志缓冲、`output` / `offline` 状态解析与 Flow
   状态解析与 Flow 路由；不在测试中真正运行任何包管理器。
 - 风险：各发行版包管理器的实际输出格式与非交互行为尚未在真机 / VM 上逐一验证；
   更新过程没有取消接口（与之前一致）；包管理器锁或网络失败会作为 `failed` 显示，

@@ -910,6 +910,10 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
             "No supported package manager was found, so there is nothing to update here.",
             None,
         ),
+        Updates::Offline => (
+            "No network connection. Connect to a network to update, or skip for now.",
+            None,
+        ),
         Updates::Failed(why) => ("The update failed", Some(why.clone())),
     };
     let action = match &view.flow.updates {
@@ -923,7 +927,7 @@ fn updates_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Div {
             cx,
             |view, _, cx| view.start_updates(cx),
         )),
-        Updates::Failed(_) => Some(button(
+        Updates::Offline | Updates::Failed(_) => Some(button(
             look,
             layout,
             "updates-retry",

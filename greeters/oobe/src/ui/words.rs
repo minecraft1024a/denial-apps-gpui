@@ -177,6 +177,10 @@ pub static CHINESE: &[(&str, &str)] = &[
         "No supported package manager was found, so there is nothing to update here.",
         "未找到受支持的包管理器，此处无可更新内容。",
     ),
+    (
+        "No network connection. Connect to a network to update, or skip for now.",
+        "未连接网络。请连接网络后更新，或先跳过。",
+    ),
     ("The update failed", "更新失败"),
     ("Command output", "命令输出"),
     ("Show", "显示"),

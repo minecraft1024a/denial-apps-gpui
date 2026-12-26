@@ -24,6 +24,9 @@ pub mod said {
     pub const UP_TO_DATE: &str = "up-to-date";
     pub const FINISHED: &str = "finished";
     pub const FAILED: &str = "failed";
+    /// There is no network connection, so the package manager was not
+    /// started: the wizard shows that and allows skipping or retrying.
+    pub const OFFLINE: &str = "offline";
     /// A line of the package manager's output: `output <line>`.
     pub const OUTPUT: &str = "output";
 
@@ -333,6 +336,7 @@ mod tests {
         assert_eq!(said::output_line(&said::output("Hit:1")), Some("Hit:1"));
         assert_eq!(said::output_line("output "), None);
         assert_eq!(said::output_line(said::OK), None);
+        assert_eq!(said::OFFLINE, "offline");
     }
 
     #[test]

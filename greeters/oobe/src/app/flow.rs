@@ -191,6 +191,7 @@ pub enum Updates {
     UpToDate,
     Finished,
     Unavailable,
+    Offline,
     Failed(String),
 }
 
@@ -205,6 +206,7 @@ impl Updates {
             Update::UpToDate => Updates::UpToDate,
             Update::Finished => Updates::Finished,
             Update::Unavailable => Updates::Unavailable,
+            Update::Offline => Updates::Offline,
             Update::Failed(why) => Updates::Failed(why),
         };
         if *self == next {
@@ -224,6 +226,7 @@ impl Updates {
                 | Updates::UpToDate
                 | Updates::Finished
                 | Updates::Unavailable
+                | Updates::Offline
                 | Updates::Failed(_)
         )
     }
@@ -711,7 +714,7 @@ impl Flow {
                 }
             }
             Step::Updates if !self.is_last() => match self.updates {
-                Updates::Idle | Updates::Failed(_) => "Skip for now",
+                Updates::Idle | Updates::Offline | Updates::Failed(_) => "Skip for now",
                 _ => "Next",
             },
             _ if self.is_last() => "Get started",
@@ -857,6 +860,10 @@ mod tests {
         flow.apply(Event::Update(Update::Unavailable));
         assert!(matches!(flow.updates, Updates::Unavailable));
         assert!(flow.updates.done());
+        assert_eq!(flow.apply(Event::Update(Update::Offline)), Change::Content);
+        assert!(matches!(flow.updates, Updates::Offline));
+        assert!(flow.updates.done());
+        assert_eq!(flow.onward(), "Skip for now");
         flow.apply(Event::Update(Update::Failed("disk".into())));
         assert_eq!(flow.updates, Updates::Failed("disk".into()));
         assert!(flow.updates.done());

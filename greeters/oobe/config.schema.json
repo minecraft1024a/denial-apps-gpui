@@ -33,7 +33,7 @@
         "updates": {
           "type": "boolean",
           "default": true,
-          "description": "Bring the installed packages up to date with the distribution's package manager (pacman, apt-get, dnf, zypper, apk or xbps-install), run by the OOBE system service. Skipped, not failed, where none of them is available."
+          "description": "Bring the installed packages up to date with the distribution's package manager (pacman, apt-get, dnf, zypper, apk or xbps-install), run by the OOBE system service. Skipped, not failed, where none of them is available; without a network connection no package manager is started and the step offers retry or skip."
         },
         "account": {
           "type": "boolean",

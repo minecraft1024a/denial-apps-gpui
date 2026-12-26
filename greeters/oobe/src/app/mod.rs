@@ -805,9 +805,9 @@ impl Oobe {
         cx.notify();
     }
 
-    /// Tries the update again after it failed.
+    /// Tries the update again after it failed or found no network.
     pub fn retry_updates(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.flow.updates, Updates::Failed(_)) {
+        if !matches!(self.flow.updates, Updates::Failed(_) | Updates::Offline) {
             return;
         }
         self.flow.updates = Updates::Idle;
