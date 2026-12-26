@@ -1,25 +1,38 @@
-# denial-apps-flutter
+# denial-apps-gpui
 
-为 [Denial](https://github.com/denialwm/denial) 桌面（以及 Denial Mobile）制作的
-Rust + Flutter 应用集合。
+为 [Denial](https://github.com/denialwm/denial) 桌面制作的系统级与配套组件，使用
+**Rust + GPUI**。
 
-Denial 是 Rust（Smithay）写的 Wayland 合成器，外壳与桌面服务使用 Flutter / GPUI，
-并自带软键盘、通知中心、启动器、锁屏、polkit、portal、设置等基础设施。本仓库的
-应用是 Denial 上的普通 Wayland 客户端：**复用桌面已有的服务与 SDK，不重复造轮子，
-不 fork 或修改 Denial 本身。**
+范围包括但不限于：
 
-> 状态：初始仓库，目前只有约定与文档，尚未包含应用代码。第一个应用的落地会同时
-> 建立根 Cargo workspace、Dart 依赖策略和 `tools/` 脚本。
+- **OOBE / 首次启动向导**：新用户或新设备第一次进入桌面时的引导流程。
+- **登录管理器 / greeter**：登录前的用户选择、认证、会话选择与电源操作。
+- **控制面板**：补充 Denial Settings 的专用面板（控制中心、系统监视、网络 / 音频 /
+  显示等），以及后续的会话内应用。
 
-## 目标
+## 为什么是 GPUI
 
-1. **复用优先**：软键盘、主题、窗口装饰、通知、文件对话框、权限确认、启动器入口、
-   控制协议全部使用 Denial 已提供的能力。
-2. **高度可配置**：每个应用的配置由版本化 schema 驱动，生成绑定与设置界面；支持
-   热重载、校验、迁移、快捷键自定义、响应式布局。
-3. **结构统一**：应用、共享 crate、共享 Dart package、文档、工具位置固定，命名与
-   模块划分一致。
-4. **与桌面对齐**：Rust 宿主 + Flutter UI，版本与 Denial 基线一致。
+Denial 自己的原生应用（Settings、Welcome、Polkit agent、Files、Gallery、Clock、
+Camera 等）全部在 `denialwm/denial-apps` 中用 GPUI 编写，并维护了自己的 GPUI fork
+（[`denialwm/gpui`](https://github.com/denialwm/gpui)）。这个 fork 带有 Denial 专属的
+Wayland 能力：触摸 / fling / 取消修正、`Window::activate_window_with_token`、
+键盘 inset、`Styled::backdrop_blur`、IME surrounding text、滚动重放、阴影 / 模糊
+优化等。
+
+`denial-apps` 还把应用共享能力抽成了库：
+
+- `denial-look`：调色板、Denial 设置与壁纸强调色的实时监听（`SettingsWatch`）、
+  motion / springs、移动端布局 token。
+- `denial-look-gpui`：Islands 材料（island / glass group / chip / modal）、共享
+  文本输入框、图标、`island_list` 虚拟列表、motion 辅助、`under_status_bar` /
+  `zoom_app` 等。
+
+使用 GPUI 可以直接复用这些库和 fork 的 Wayland 能力，与 Denial 自带应用保持同一套
+视觉、输入、insets 与性能模型；不需要额外打包 Flutter 引擎，也没有跨语言 bridge。
+Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
+
+> 状态：初始仓库，目前只有约定与文档，尚无组件代码。第一个组件落地时会建立根
+> Cargo workspace、共享 crate 与 `tools/` 脚本。
 
 ## 文档
 
@@ -28,23 +41,22 @@ Denial 是 Rust（Smithay）写的 Wayland 合成器，外壳与桌面服务使�
 | 文档 | 内容 |
 | --- | --- |
 | [`docs/README.md`](docs/README.md) | 文档索引与阅读顺序 |
-| [`docs/architecture.md`](docs/architecture.md) | Rust 宿主 + Flutter UI 架构、bridge、生命周期、主题与 insets |
-| [`docs/reuse.md`](docs/reuse.md) | Denial 已有能力清单：用什么、怎么用、禁止做什么 |
-| [`docs/configuration.md`](docs/configuration.md) | 配置 schema、优先级、XDG 路径、迁移、主题与自定义契约 |
+| [`docs/architecture.md`](docs/architecture.md) | GPUI 单进程架构、会话组件与 greeter 两种运行形态 |
+| [`docs/reuse.md`](docs/reuse.md) | Denial 已有能力清单：GPUI fork、共享库、桌面服务、禁止重复造什么 |
+| [`docs/configuration.md`](docs/configuration.md) | 配置 schema、XDG 路径、优先级、迁移、设置页、快捷键 |
 | [`docs/conventions.md`](docs/conventions.md) | 目录结构、命名、应用解剖、资源与测试约定 |
-| [`docs/development.md`](docs/development.md) | 环境、日常命令、新增应用流程、测试、排错 |
-| [`docs/compatibility.md`](docs/compatibility.md) | 与 Denial / Flutter / Dart / Rust 的版本基线及升级流程 |
-| [`docs/decisions/README.md`](docs/decisions/README.md) | 架构决策记录（ADR）模板 |
+| [`docs/development.md`](docs/development.md) | 环境、命令、新增组件流程、测试、排错 |
+| [`docs/compatibility.md`](docs/compatibility.md) | Denial / GPUI / denial-apps / Rust 版本基线及升级流程 |
+| [`docs/decisions/README.md`](docs/decisions/README.md) | 架构决策记录（ADR）模板与待定决策 |
 
 ## 目录结构
 
 ```text
-apps/<app>/        应用：rust/ 宿主、flutter/ UI、assets/、packaging/、config.schema.json
-crates/            共享 Rust crate（denial-app-*）
-packages/          共享 Dart / Flutter package（denial_app_*）
-docs/              仓库级开发说明与 ADR
-tools/             仓库级脚本（new-app、check、package 等）
-assets/            共享品牌与占位资源（可选）
+apps/<app>/          会话内组件：OOBE、控制面板、其他应用
+greeters/<greeter>/  登录前组件：登录管理器（greetd greeter）
+crates/              共享 Rust crate（denial-app-*、denial-greeter-*）
+docs/                仓库级开发说明与 ADR
+tools/               仓库级脚本（new-app、check、package 等）
 ```
 
 完整说明见 [`docs/conventions.md`](docs/conventions.md)。
@@ -54,8 +66,8 @@ assets/            共享品牌与占位资源（可选）
 | 组件 | 版本 |
 | --- | --- |
 | Denial | commit `3ad35d8718a6000a3343ff802e4b6fbf1976f07c`（2026-12-25） |
-| Flutter | `3.50.3` |
-| Dart SDK | `^3.13.0` |
+| GPUI fork (`denialwm/gpui`) | commit `559328586ce062d375fa6e79be13d8a8468b5ac4`（2026-12-24） |
+| `denial-apps` 共享库 | commit `1a91d9e3749c487d2a04b1e8fa43e889bb9f244f`（2026-12-25） |
 | Rust | `1.98.0`（edition 2024，clippy + rustfmt） |
 
 更新流程见 [`docs/compatibility.md`](docs/compatibility.md)。
@@ -63,8 +75,9 @@ assets/            共享品牌与占位资源（可选）
 ## 许可
 
 本仓库原创代码采用 **GPL-3.0-or-later**，与 Denial 一致，见 [`LICENSE.md`](LICENSE.md)
-与 [`LICENSES/GPL-3.0-only.txt`](LICENSES/GPL-3.0-only.txt)。第三方组件与资源保留各自
-许可，并在对应应用目录中注明归属。
+与 [`LICENSES/GPL-3.0-only.txt`](LICENSES/GPL-3.0-only.txt)。`denial-look-gpui` 的共享
+文本输入包含改编自 Zed GPUI 示例的代码（Apache-2.0），复用这些库时保留其归属声明。
+第三方组件与资源保留各自许可，并在对应目录中注明归属。
 
 Denial™ 与 Denial 标志是 Doctor Logix 的商标，不在 GPL 授权范围内；使用规范见
 Denial 仓库的

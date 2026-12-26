@@ -15,7 +15,7 @@
 
 ## 背景
 
-要解决什么问题，有哪些约束（Denial 能力、版本基线、性能、许可）。
+要解决什么问题，有哪些约束（Denial 能力、GPUI / 共享库、性能、安全、许可）。
 
 ## 选项
 
@@ -29,18 +29,29 @@
 
 ## 影响
 
-- 对目录 / 依赖 / 配置 / bridge 协议的影响
+- 对目录 / 依赖 / 配置 / 协议的影响
 - 需要同步更新的文档与检查
 - 已知风险与后续工作
 ```
 
 ## 已登记的待定决策
 
-以下决策在第一个应用落地前必须完成（背景见
-[`../architecture.md`](../architecture.md) 第 10 节）：
+以下决策在对应组件落地前必须完成：
 
-- `0001-bridge-transport.md`：Rust ↔ Flutter bridge 的传输与代码生成方案
-- `0002-flutter-embedding.md`：Flutter 引擎嵌入方式（Rust 宿主直嵌 vs 无装饰
-  GTK runner）
-- `0003-config-schema-toolchain.md`：配置 schema 格式与生成工具链
-- `0004-first-app-boundaries.md`：第一个应用与共享 crate / package 的拆分边界
+- `0001-greeter-compositor-and-osk.md`：greeter 的合成器宿主（cage / sway / 专用
+  最小合成器 / 复用 Denial 登录形态）与登录前软键盘方案（如何复用已有 OSK 而不是
+  新写键盘）。
+- `0002-greeter-auth-session-security.md`：greeter 的认证与会话模型（greetd IPC
+  边界、PAM 由 greetd 处理、会话白名单、用户发现、logind 电源、凭据生命周期与
+  清零、崩溃转储 / 日志安全、最低 greetd 版本）。
+- `0003-oobe-vs-welcome.md`：OOBE 与 Denial Welcome 的关系（扩展、替代或并存
+  条件；`$XDG_CONFIG_HOME/denial/welcome` 标记与 `--autostart` 语义；如何避免
+  两个向导同时运行）。
+- `0004-control-panels-scope.md`：控制面板的范围及与 Denial Settings 的边界（哪些
+  面板做在本仓库、哪些应提交到 `denial-apps/apps/settings` 上游）。
+- `0005-config-schema-toolchain.md`：配置 schema 格式、`build.rs` 生成 Rust 类型
+  与 GPUI 设置页的方案。
+- `0006-gpui-and-shared-libs-pinning.md`：`denialwm/gpui` 与 `denial-apps` 共享库的
+  固定方式、本地覆盖方式与升级节奏。
+- `0007-shared-crate-boundaries.md`：第一批共享 crate（config / config-gpui /
+  platform / greetd 等）的拆分与命名边界。
