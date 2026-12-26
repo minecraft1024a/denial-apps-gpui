@@ -28,7 +28,7 @@ use crate::app::greeting::SATELLITES;
 use crate::app::osk::{self, Control, Field, Key, OskMetrics, Shift};
 use crate::app::{Back, Oobe};
 use crate::platform::Network;
-use crate::ui::words::say;
+use crate::ui::words::{fill, say};
 
 /// The widest a step's column gets, as in Welcome.
 const COLUMN: f32 = 760.0;
@@ -643,7 +643,7 @@ fn language_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<Any
                 ends: (ix == 0, ix + 1 == languages.len()),
             },
             cx,
-            move |view, _, cx| view.select_language(*language, cx),
+            move |view, window, cx| view.select_language(*language, window, cx),
         ));
     }
     parts.push(language_island.into_any_element());
@@ -1382,11 +1382,7 @@ fn sheet(
             div()
                 .text_size(px(18.))
                 .font_weight(FontWeight::SEMIBOLD)
-                .child(SharedString::from(format!(
-                    "{} {}",
-                    say("Password"),
-                    network.name
-                ))),
+                .child(fill("Password for {name}", &[("name", &network.name)])),
         )
         .child(field_box(look, view.wifi_password.clone()))
         .child(

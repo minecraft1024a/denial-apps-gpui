@@ -786,13 +786,19 @@ impl Oobe {
     }
 
     /// Chooses the language the wizard shows, and sends it to the system.
-    pub fn select_language(&mut self, language: flow::Language, cx: &mut Context<Self>) {
+    pub fn select_language(
+        &mut self,
+        language: flow::Language,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let change = self.flow.choose_language(language);
         let shown = words::language_of_locale(language.locale);
         if shown != words::language() {
             words::set_language(shown);
             self.greeting.set_language(shown);
             self.set_placeholders(cx);
+            window.set_window_title(words::say("Welcome").as_ref());
             cx.notify();
         }
         self.settled(change, cx);

@@ -73,6 +73,16 @@ pub fn say(text: impl Into<SharedString>) -> SharedString {
     text
 }
 
+/// `text` in the wizard's current language, its named values filled in:
+/// `fill("Password for {name}", &[("name", &network)])`.
+pub fn fill(text: &'static str, values: &[(&str, &str)]) -> SharedString {
+    let mut out = say(text).to_string();
+    for (name, value) in values {
+        out = out.replace(&format!("{{{name}}}"), value);
+    }
+    out.into()
+}
+
 pub static CHINESE: &[(&str, &str)] = &[
     // Steps, as the strip names them.
     ("Welcome", "欢迎"),
@@ -135,6 +145,7 @@ pub static CHINESE: &[(&str, &str)] = &[
     ("No networks found", "未找到网络"),
     ("Connected", "已连接"),
     ("Connecting…", "正在连接…"),
+    ("Password for {name}", "{name} 的密码"),
     ("Join", "加入"),
     ("Cancel", "取消"),
     ("The password was wrong", "密码错误"),
@@ -263,9 +274,17 @@ mod tests {
         set_language(Language::English);
         assert_eq!(say("Next").as_ref(), "Next");
         assert_eq!(say("Next").to_string(), "Next");
+        assert_eq!(
+            fill("Password for {name}", &[("name", "Home Wi-Fi")]).to_string(),
+            "Password for Home Wi-Fi"
+        );
         set_language(Language::Chinese);
         assert_eq!(say("Next").to_string(), "下一步");
         assert_eq!(say("Guest Wi-Fi").to_string(), "Guest Wi-Fi");
+        assert_eq!(
+            fill("Password for {name}", &[("name", "Home Wi-Fi")]).to_string(),
+            "Home Wi-Fi 的密码"
+        );
         assert_eq!(
             say("The language could not be set: nope").to_string(),
             "无法设置语言： nope"
