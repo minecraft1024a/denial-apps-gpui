@@ -24,7 +24,9 @@ use crate::users;
     default_path = "/org/freedesktop/locale1"
 )]
 trait Locale1 {
-    fn set_locale(&self, locale: &str, interactive: bool) -> zbus::Result<()>;
+    /// `SetLocale` takes an array of `VARIABLE=VALUE` entries, e.g.
+    /// `["LANG=zh_CN.UTF-8"]`, not the bare locale name.
+    fn set_locale(&self, locale: Vec<String>, interactive: bool) -> zbus::Result<()>;
 }
 
 #[proxy(
@@ -100,7 +102,7 @@ impl Service {
             return Ok(said::failed(why));
         }
         let answer = match Locale1Proxy::new(connection).await {
-            Ok(proxy) => proxy.set_locale(&locale, true).await,
+            Ok(proxy) => proxy.set_locale(vec![format!("LANG={locale}")], true).await,
             Err(error) => Err(error),
         };
         Ok(systemd_answer(answer))

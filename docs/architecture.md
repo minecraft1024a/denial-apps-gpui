@@ -144,8 +144,10 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
   （`greeters/oobe-service/`，`denial-oobe-service`）：服务只接受 `greeter` 用户
   （服务内 uid 校验 + 系统总线策略），接口为 `CreateUser` / `SetLocale` /
   `SetTimezone` / `UpdatePackages` 与 `Progress` 信号，状态词与输入校验在共享 crate
-  `crates/denial-greeter-oobe-protocol/`。密码只在内存与 D-Bus 消息中，服务经
-  `chpasswd` 的 stdin 写入，不进入 argv / 日志。
+  `crates/denial-greeter-oobe-protocol/`。`SetLocale` 调用
+  `org.freedesktop.locale1.SetLocale(["LANG=<locale>"], true)` 设置系统语言（locale1
+  接收 `VARIABLE=VALUE` 字符串数组）；OOBE 自身文案在语言步骤立即切换。密码只在
+  内存与 D-Bus 消息中，服务经 `chpasswd` 的 stdin 写入，不进入 argv / 日志。
 - Wi-Fi 由 OOBE 自己经系统总线调用 NetworkManager 或 iwd（`wifi.rs`），扫描结果按
   SSID 去重并跳过隐藏 / 空名网络，加入前按 SSID 从当前对象树重新解析 AccessPoint
   （列表刷新导致 `not in the scan list` 时重扫重试）；同时读取 `/sys/class/net`

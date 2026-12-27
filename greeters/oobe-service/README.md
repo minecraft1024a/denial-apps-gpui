@@ -40,7 +40,7 @@ OOBE 的 root 系统服务：在系统总线（system bus）上导出
 | 方法 / 信号 | 参数 | 返回 / 说明 |
 | --- | --- | --- |
 | `CreateUser` | `name, real_name, password, root_password, shell, groups` | `ok` / `taken` / `failed <why>`。`useradd --create-home --shell … --comment … --groups … -- <name>`；只加入系统上存在的组；`chpasswd` 通过 stdin 设新用户密码；`root_password` 非空时同一批写入 root 密码，为空则保持 root 锁定 |
-| `SetLocale` | `locale` | `ok` / `unavailable` / `failed <why>`；调用 `org.freedesktop.locale1.SetLocale(locale, true)` |
+| `SetLocale` | `locale` | `ok` / `unavailable` / `failed <why>`；调用 `org.freedesktop.locale1.SetLocale(["LANG=<locale>"], true)`（locale1 需要 `VARIABLE=VALUE` 字符串数组，不是裸 locale 名） |
 | `SetTimezone` | `zone` | 同上；校验 zoneinfo 后调用 `org.freedesktop.timedate1.SetTimezone(zone, true)` |
 | `UpdatePackages` | 无 | 立即返回 `checking`，或已有更新时 `failed an update is already running`；后台检测并运行发行版包管理器，进度由 `Progress` 信号报告 |
 | `Progress`（信号） | `status` | `progress <done> <total>`（`total == 0` 表示包管理器不报告总数）、`output <line>`（清理后的命令或包管理器输出行，供向导的命令输出框显示）、`up-to-date`、`finished`、`unavailable`、`offline`（没有网络连接，未启动包管理器）、`failed <why>` |

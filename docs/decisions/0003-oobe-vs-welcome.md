@@ -44,7 +44,8 @@ Denial Welcome 的五步（问候、快捷键、布局、外观、支持）面�
     （`useradd`、`chpasswd` 从 stdin 设密码、过滤后加入存在的组）；`root_password`
     非空时一并设置 root 密码，为空则保持 root 锁定。密码只经内存传入服务，不落盘、
     不日志。
-  - `SetLocale(locale)`：`org.freedesktop.locale1.SetLocale`。
+  - `SetLocale(locale)`：`org.freedesktop.locale1.SetLocale(["LANG=<locale>"], true)`，
+    同时设置系统语言（locale1 接收 `VARIABLE=VALUE` 字符串数组）。
   - `SetTimezone(zone)`：`org.freedesktop.timedate1.SetTimezone`。
   - `UpdatePackages()` → `Progress` 信号：服务读取 `/etc/os-release` 并运行发行版
     包管理器的固定非交互命令（ADR-0009）；没有受支持的包管理器时报告 `unavailable`
