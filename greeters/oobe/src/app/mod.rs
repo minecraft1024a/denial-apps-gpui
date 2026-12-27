@@ -145,7 +145,7 @@ pub struct Oobe {
     pub osk_available: bool,
     /// Whether a focused field shows the on-screen keyboard automatically.
     /// Off on a device with a physical keyboard in `auto` mode until the
-    /// user presses a field's keyboard button.
+    /// user pulls the keyboard up from the bottom gesture bar.
     pub osk_enabled: bool,
     /// A field to focus after the next frame, for a keyboard gesture that
     /// brought the panel back up.
@@ -157,6 +157,9 @@ pub struct Oobe {
     /// it has moved far enough to be a keyboard pull. A plain click there
     /// stays a click; it becomes a drag only once the pointer moves up.
     pub pending_osk_edge: Option<f32>,
+    /// Set when a mouse press in the bottom gutter ends, so the click that
+    /// finishes it is the keyboard's rather than a tap outside a sheet.
+    pub osk_click_guard: bool,
     /// The step's scroll view, so a field can be brought above the keyboard.
     pub step_scroll: ScrollHandle,
     /// Where each account field sits in the step's scroll view.
@@ -269,7 +272,7 @@ impl Oobe {
             ShowOsk::Auto => {
                 if physical_keyboard {
                     log::info!(
-                        "oobe: a physical keyboard is present; the on-screen keyboard stays off until a field's keyboard button is pressed"
+                        "oobe: a physical keyboard is present; the on-screen keyboard stays off until pulled up from the bottom gesture bar"
                     );
                 }
                 (true, !physical_keyboard)
@@ -313,6 +316,7 @@ impl Oobe {
             pending_focus: None,
             release_focus: false,
             pending_osk_edge: None,
+            osk_click_guard: false,
             step_scroll,
             field_anchors,
             _subscriptions: subscriptions,
@@ -425,11 +429,11 @@ impl Oobe {
         }
     }
 
-    /// The field a bottom-edge swipe should bring the keyboard back for, if
-    /// the step has one. On the first-run account step that is the field last
+    /// The field the bottom bar or an edge swipe should type into, if the
+    /// step has one. On the first-run account step that is the field last
     /// typed in, or the username before anything was; the Wi-Fi password is
-    /// reachable while its sheet is up. Steps without fields do not claim
-    /// the edge.
+    /// reachable while its sheet is up. Steps without fields open the
+    /// keyboard without a target, so it can be pulled up anywhere.
     fn swipe_field(&self) -> Option<Field> {
         match self.flow.step() {
             Step::Account if !self.flow.account.created => match self.osk.last_field {
@@ -461,15 +465,15 @@ impl Oobe {
             if self.osk.visible(now) {
                 return false;
             }
-            let Some(field) = self.swipe_field() else {
-                return false;
-            };
             if !self.osk.begin_drag(&self.look, now, true, y) {
                 return false;
             }
             self.pending_osk_edge = None;
-            self.osk.focus = Some(field);
-            self.osk.last_field = Some(field);
+            let field = self.swipe_field();
+            self.osk.focus = field;
+            if let Some(field) = field {
+                self.osk.last_field = Some(field);
+            }
         } else if !self.osk.begin_drag(&self.look, now, false, y) {
             return false;
         }
@@ -506,8 +510,7 @@ impl Oobe {
         match outcome {
             crate::app::osk::DragOutcome::Open => {
                 self.osk_enabled = true;
-                if let Some(field) = self.osk.focus.or(self.osk.last_field) {
-                    self.osk.focus = Some(field);
+                if let Some(field) = self.osk.focus {
                     self.osk.last_field = Some(field);
                     self.pending_focus = Some(field);
                 }
@@ -525,33 +528,6 @@ impl Oobe {
         if self.osk.release_press(Instant::now()) {
             cx.notify();
         }
-    }
-
-    /// Shows or hides the on-screen keyboard for `field`, from the button
-    /// beside an input. This is also how a device with a physical keyboard
-    /// can still bring the touch keyboard up when it is needed.
-    pub fn toggle_osk(&mut self, field: Field, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.osk_available {
-            return;
-        }
-        if self.osk.shown && self.osk.focus == Some(field) {
-            self.osk_enabled = false;
-            self.osk.focus = None;
-            self.osk.hide(&self.look, Instant::now());
-            cx.notify();
-            return;
-        }
-        self.osk_enabled = true;
-        if self.focused_field(window, cx) != Some(field) {
-            let input = self.field_entity(field).clone();
-            let handle = input.read(cx).focus_handle(cx);
-            window.focus(&handle, cx);
-        }
-        if self.osk.focus != Some(field) || !self.osk.shown {
-            self.show_osk_for(field, window, cx);
-        }
-        window.dismiss_virtual_keyboard();
-        cx.notify();
     }
 
     /// A field lost focus: put the keyboard away unless another field took

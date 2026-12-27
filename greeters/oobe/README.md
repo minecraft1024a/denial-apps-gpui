@@ -27,15 +27,19 @@ Denial Welcome 仍会按自己的标记运行。
   其他组件仍遵守原规则。**带物理键盘的设备默认不自动弹出内置 OSK**：启动时读取
   `/sys/class/input/input*/capabilities/key`，发现同时带字母 / 空格 / 退格 / 回车键
   的实体键盘（排除 `virtual` / `uinput` 等虚拟设备）就关闭自动弹出，物理键盘照常
-  输入；但每个输入框右侧都有键盘按钮，即使检测到物理键盘也能随时手动唤起 / 收起
-  内置 OSK（`never` 模式下按钮隐藏）。管理员可用配置
-  `keyboard.show_osk = "auto" | "always" | "never"` 覆盖默认行为。
+  输入；内置 OSK 在任意步骤都能打开：窗口底部有一条类似 Android 桌面的手势条
+  （悬浮在页面与弹窗之上，始终可见），从手势条处上滑即可拉起并跟随手指动画打开，
+  即使检测到物理键盘也能这样唤起；键盘拉起时这条手势条随面板一起升到键盘顶部，
+  变成同一个顶部手势栏，下拉即可收起键盘；没有输入框的步骤也能打开，只是按键
+  没有目标字段；`never` 模式下手势条与手势都隐藏。
+  管理员可用配置 `keyboard.show_osk = "auto" | "always" | "never"` 覆盖默认行为。
   键盘操作照 Denial 的边缘面板：从窗口底部手势区上滑打开（拖过约 86 lp 或快速上滑），
   从键盘顶部 handle 下拉关闭，拖拽时面板跟随手指、handle 加宽并取 accent 色；按键有
   按下高亮、accent 发光与描边，释放后短暂回弹（最短点亮 90 ms、回弹 280 ms），不再
   是“按了没反应”。
   语言步骤切换语言会**立即**更新界面文案、步骤条、占位符与欢迎页问候，不需要重启
-  （内置 OSK 文案、`Enter` 等也跟随切换）。
+  （内置 OSK 文案、`Enter` 等也跟随切换）；同时调用系统服务设置系统语言
+  （`org.denialwm.Oobe1` 的 `SetLocale` 转成 `locale1.SetLocale(["LANG=<locale>"], true)`）。
   **已知限制**：没有中文 / 日文等输入法（登录前没有
   fcitx5 与候选栏），显示名只能用 ASCII 输入；输入框仍用
   `denial_look_gpui::input` 共享输入框（Wayland `text-input-v3`），物理键盘与宿主
@@ -50,7 +54,7 @@ Denial Welcome 仍会按自己的标记运行。
 | 步骤 | 做什么 | 依赖 |
 | --- | --- | --- |
 | 欢迎 | 页面正中显示当前系统语言的问候，其他语言在周围环上向外扩散、淡出并瞬移成别的语言（尊重 reduced motion），介绍将要设置的内容 | 无 |
-| 语言与时区 | 选择界面语言（English / 简体中文）与时区，立即调用系统服务设置 | `org.denialwm.Oobe1` → `org.freedesktop.locale1` / `timedate1` |
+| 语言与时区 | 选择界面语言（English / 简体中文）与时区，立即调用系统服务设置系统语言与系统时区 | `org.denialwm.Oobe1` → `org.freedesktop.locale1.SetLocale(["LANG=<locale>"], true)` / `timedate1.SetTimezone` |
 | Wi-Fi | 显示已连接的有线网络（读取 `/sys/class/net` 的物理以太网接口与 carrier，排除 USB gadget 接口）；扫描并加入 Wi-Fi，按 SSID 去重并忽略隐藏 / 空名网络；开放网络直接加入，加密网络在密码 sheet 中输入；加入前按 SSID 重新解析当前 AccessPoint 路径，扫描列表过期时重新扫描重试 | NetworkManager 或 iwd（系统总线）；有线检测读取 sysfs，无 Wi-Fi 管理器时也有效 |
 | 更新 | 由用户决定“立即更新”或“暂时跳过”；没有已知网络连接（既无已加入的 Wi-Fi 也无有线连接）时页面直接显示“未连接网络”，只提供重试 / 跳过；开始后由系统服务再次检查默认路由、检测发行版并调用其包管理器升级；页面下方有可展开 / 收起的“命令输出”框，显示固定命令与包管理器输出 | `org.denialwm.Oobe1` → 发行版包管理器（pacman / apt-get / dnf / zypper / apk / xbps-install）；没有网络时显示“未连接网络”且不启动包管理器；没有受支持的包管理器时显示“不可用”并允许继续（ADR-0009） |
 | 账号 | 创建第一个本地用户（用户名、显示名、密码、登录 shell、附加组），用户密码与可选的 root 密码分两块显示，然后启动会话 | `org.denialwm.Oobe1` + greetd IPC |
@@ -82,10 +86,13 @@ Denial Welcome 仍会按自己的标记运行。
   `inset(height, duration)` 事件（不写死），底部命令区与 Wi-Fi 密码 sheet 随键盘
   抬升（手机上密码 sheet 是底部 sheet），步骤内容区收缩并保持可滚动；Back /
   关闭 sheet 先收起键盘并让字段失焦，用户把键盘拖下后字段也失焦，再点一次即可
-  重新弹出。有效键盘高度取宿主 `inset` 与内置 OSK 可见高度中的较大值；账号步骤
-  字段聚焦时用 `ScrollHandle` / `ScrollAnchor` 把该字段滚到滚动区顶部，避免被
-  内置 OSK 挡住。内置 OSK 的键同时响应鼠标与触摸（GPUI 把触摸 tap 合成为鼠标
-  按下 / 抬起），键帽有按压反馈。
+  重新弹出。输入框旁不再有键盘按钮，改为窗口底部 Android 风格手势条，悬浮在
+  弹窗之上始终显示；任意步骤（包括没有输入框的欢迎 / 语言 / 更新步骤）都能从
+  手势条或底部手势区上滑打开内置 OSK，键盘拉起后同一条手势条升到键盘顶部成为
+  顶部手势栏，下拉即可关闭。有效键盘高度取宿主 `inset` 与内置 OSK 可见高度中的
+  较大值；账号步骤字段聚焦时用 `ScrollHandle` / `ScrollAnchor` 把该字段滚到滚动区
+  顶部，避免被内置 OSK 挡住。内置 OSK 的键同时响应鼠标与触摸（GPUI 把触摸 tap
+  合成为鼠标按下 / 抬起），键帽有按压反馈。
 - 有线网络：Wi-Fi 步骤通过 `/sys/class/net` 检测有 carrier 的物理以太网接口（排除 `lo`、无线、虚拟接口与 `DEVTYPE=gadget` / `device -> gadget.*` 的 USB gadget 接口，如 `usb0`），状态栏显示“已连接有线网络”并改用有线图标；无 Wi-Fi 硬件但有有线时不再显示“此设备没有 Wi-Fi”的提示，仍可继续下一步。离线演示也会读取宿主机的有线状态（只读）。
 - Wi-Fi 列表：NetworkManager 每个 BSSID 一个 AccessPoint 对象，读取时按 SSID 去重只保留信号最强的接入点，并跳过 SSID 为空 / 纯空白的隐藏网络；`Nm::join` 不再使用扫描时缓存的 AccessPoint 路径，而是每次加入前从当前对象树按 SSID 解析，遇到 NetworkManager 的 `not in the scan list` 错误会重新扫描并重试一次。
 - 步骤条：下划线指示器与步骤列使用同一内容宽度（左右各缩进步骤条的 padding），切换动画按内容区宽度插值。
@@ -112,7 +119,7 @@ Schema 唯一事实来源：[`config.schema.json`](config.schema.json)。每个�
 | `steps.welcome` / `language` / `wifi` / `updates` / `account` | `true` | 是否显示该步骤；`account = false` 整份拒绝（无法在没有账号时完成） |
 | `account.shell` | `/bin/bash` | 新用户的登录 shell（绝对路径） |
 | `account.groups` | `["wheel", "video", "input", "audio"]` | 附加组；系统上不存在的组由服务过滤掉 |
-| `keyboard.show_osk` | `"auto"` | 内置 OSK 显示策略：`auto` 检测到物理键盘时不自动显示（输入框旁键盘按钮、底部上滑 / handle 下拉手势仍可手动唤起 / 收起）、`always` 总是自动显示、`never` 从不显示且隐藏键盘按钮与手势 |
+| `keyboard.show_osk` | `"auto"` | 内置 OSK 显示策略：`auto` 检测到物理键盘时不自动显示（底部手势条上滑 / 顶部手势栏下拉手势仍可随时手动唤起 / 收起，任意步骤可用）、`always` 总是自动显示、`never` 从不显示且隐藏手势条与手势 |
 | `finish.command` | `/usr/bin/denial-session` | 完成后请 greetd 启动的会话命令（绝对路径） |
 
 非法字段值按字段回退默认值并告警；未知键保留在 `Config::unknown` 并告警；语法、
@@ -196,7 +203,7 @@ install -Dm644 greeters/oobe-service/packaging/org.denialwm.Oobe1.conf \
 | 能力 | 需要什么 | 缺失 / 不可用时 |
 | --- | --- | --- |
 | 启动会话 | greetd（`GREETD_SOCK`）+ PAM 本地密码认证 | 最后一步无法启动会话 |
-| 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（有物理键盘时默认不自动弹出，输入框旁键盘按钮可手动唤起，可用 `keyboard.show_osk` 覆盖；可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
+| 显示 | Wayland display；文本输入 `text-input-v3`；内置 GPUI OSK（有物理键盘时默认不自动弹出，底部手势条上滑可随时唤起，可用 `keyboard.show_osk` 覆盖；可选 `denial-keyboard-inset-v1` 避让宿主键盘） | 无法运行；无物理键盘时用内置 OSK（仅 ASCII / 符号） |
 | 语言、时区 | systemd-localed（`org.freedesktop.locale1`）与 timedated（`org.freedesktop.timedate1`） | 服务返回 `unavailable`，步骤可继续 |
 | Wi-Fi | NetworkManager 或 iwd（系统总线） | 步骤显示 Wi-Fi 不可用，可继续 |
 | 更新（可选） | 网络连接（默认路由）与发行版包管理器：`pacman` / `apt-get` / `dnf` / `zypper` / `apk` / `xbps-install`（由 `denial-oobe-service` 检查网络后按 `/etc/os-release` 检测并直接调用） | 无网络时显示未连接网络、不启动包管理器，可重试或跳过；无包管理器显示不可用，可跳过；Gentoo / NixOS 等暂不支持 |
@@ -263,8 +270,8 @@ greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进�
 - [ ] 完成后 greetd 直接进入新用户会话；注销 / 重启后进入正常登录管理器，而不是
       再次进入 OOBE
 - [ ] 非 `greeter` 用户调用 `org.denialwm.Oobe1` 被拒绝
-- [ ] 纯触屏设备：确认点字段弹出内置 OSK、点键输入正确（Shift / 锁定 / 符号层 / Backspace / Enter）、OSK 弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、账号步骤字段自动滚到可见、列表惯性滚动正常；从底部手势区上滑能打开 OSK（拖过约 86 lp 或快速上滑），从键盘顶部 handle 下拉能关闭且面板跟随手指，按键有明显的按下高亮 / 发光 / 回弹
-- [ ] 带物理键盘的设备：确认内置 OSK 默认不自动出现，物理键盘可直接输入；点输入框旁键盘按钮可手动唤起 / 收起 OSK；鼠标从窗口底部上拖也能打开、拖 handle 可关闭；用 `keyboard.show_osk = "always"` / `"never"` 验证覆盖生效
+- [ ] 纯触屏设备：确认点字段弹出内置 OSK、点键输入正确（Shift / 锁定 / 符号层 / Backspace / Enter）、OSK 弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、账号步骤字段自动滚到可见、列表惯性滚动正常；底部 Android 风格手势条在普通页面与 Wi-Fi 密码 sheet 上都始终可见，键盘拉起时它随面板升到键盘顶部成为顶部手势栏（不再另有一个底部条）；在任意步骤（含没有输入框的步骤）从手势条或底部手势区上滑都能打开 OSK（拖过约 86 lp 或快速上滑，面板跟随手指动画），从键盘顶部手势栏下拉能关闭，按键有明显的按下高亮 / 发光 / 回弹；Wi-Fi 密码 sheet 打开时上滑拉起键盘，sheet 保持打开（底部手势区属于键盘，不会被当成点外部而关闭）
+- [ ] 带物理键盘的设备：确认内置 OSK 默认不自动出现，物理键盘可直接输入；从底部手势条上滑可手动唤起 OSK（输入框旁不再有键盘按钮）；鼠标从窗口底部上拖也能打开、拖 handle 可关闭；用 `keyboard.show_osk = "always"` / `"never"` 验证覆盖生效
 - [ ] 步骤条下划线在各栏目（含左右两端）居中对齐，切换动画不偏移
 - [ ] 在语言步骤切换 English / 简体中文：确认整个界面（步骤条、标题、按钮、占位符、OSK 的 Enter、欢迎页问候）立即切换，无需重启
 

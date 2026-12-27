@@ -100,6 +100,14 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
     // panel or a host's inset.
     let keyboard = view.keyboard.height(now).max(view.osk.visible_height(now));
     let layout = Layout::of(window, keyboard);
+    // The strip at the bottom edge that answers the keyboard's pull. It
+    // belongs to the keyboard, not to whatever page or sheet is under it.
+    let edge = if layout.compact {
+        bottom_inset(0.0)
+    } else {
+        layout.inset
+    };
+    let mouse_edge = edge.max(MOUSE_EDGE);
 
     let body: AnyElement = match step {
         Step::Wifi => wifi_body(view, layout, cx).into_any_element(),
@@ -176,13 +184,25 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
 
     if let Some(network) = view.sheet.shown().cloned() {
         let progress = view.sheet.progress(now);
-        let dim_click = div()
-            .id("sheet-dim")
-            .absolute()
-            .inset_0()
-            .when(view.sheet.is_open(), |d| {
-                d.on_click(cx.listener(|view, _, window, cx| view.dismiss_sheet(window, cx)))
-            });
+        let dim_click =
+            div()
+                .id("sheet-dim")
+                .absolute()
+                .inset_0()
+                .when(view.sheet.is_open(), |d| {
+                    d.on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
+                        // A press in the bottom strip is the keyboard's: pulling
+                        // up from there opens it, and the click it ends with is
+                        // not a tap outside the sheet, so the sheet stays.
+                        let guarded = std::mem::take(&mut view.osk_click_guard);
+                        let height = f32::from(window.viewport_size().height);
+                        let y = f32::from(event.position().y);
+                        if guarded || y >= height - mouse_edge {
+                            return;
+                        }
+                        view.dismiss_sheet(window, cx);
+                    }))
+                });
         let layer = if layout.compact {
             modal_layer(DIM_ALPHA * progress)
                 .flex()
@@ -206,6 +226,12 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
     if view.osk.visible(now) {
         root = root.child(osk_panel(view, cx));
     }
+    // The Android-like gesture pill is always there: at the bottom edge it
+    // pulls the keyboard up, and it rides up with the panel to become the
+    // keyboard's top handle, which pulls it back down.
+    if view.osk_available {
+        root = root.child(osk_gesture_bar(view, layout, now));
+    }
     // A full-window, paint-only layer that follows drags: up from the bottom
     // gutter to bring the keyboard back, down from its handle to pull it
     // away. It has no hitbox, so taps reach the buttons under it. A touch
@@ -213,12 +239,6 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
     // never swallows a button tap; a mouse is only remembered there and
     // becomes a pull once it moves, so a click stays a click even if it
     // starts on a button's edge.
-    let edge = if layout.compact {
-        bottom_inset(0.0)
-    } else {
-        layout.inset
-    };
-    let mouse_edge = edge.max(MOUSE_EDGE);
     root = root.child(osk_gestures(cx, edge, mouse_edge));
     root.into_any_element()
 }
@@ -281,6 +301,9 @@ fn osk_gestures(cx: &mut Context<Oobe>, edge: f32, mouse_edge: f32) -> AnyElemen
                 if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
                     return;
                 }
+                // A new press starts a new gesture: any guard left from the
+                // last one is spent.
+                mouse.update(cx, |view, _| view.osk_click_guard = false);
                 let y = f32::from(event.position.y);
                 let height = f32::from(window.viewport_size().height);
                 let top = mouse.read_with(cx, |view, _| osk_top(view, height));
@@ -289,6 +312,7 @@ fn osk_gestures(cx: &mut Context<Oobe>, edge: f32, mouse_edge: f32) -> AnyElemen
                     if y >= top && y <= top + grab {
                         let began = mouse.update(cx, |view, cx| view.begin_osk_drag(false, y, cx));
                         if began {
+                            mouse.update(cx, |view, _| view.osk_click_guard = true);
                             window.prevent_default();
                             cx.stop_propagation();
                         }
@@ -297,7 +321,12 @@ fn osk_gestures(cx: &mut Context<Oobe>, edge: f32, mouse_edge: f32) -> AnyElemen
                     // A press in the gutter is only remembered: a click that
                     // stays put stays a click, and a pull upward opens the
                     // keyboard once the pointer has moved.
-                    mouse.update(cx, |view, _| view.arm_osk_edge(y));
+                    mouse.update(cx, |view, _| {
+                        view.arm_osk_edge(y);
+                        // The click this press may end in is the keyboard's,
+                        // not a tap on the page or sheet under it.
+                        view.osk_click_guard = view.osk_available;
+                    });
                 }
             });
 
@@ -1456,7 +1485,7 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                 .into_any_element(),
         );
     } else {
-        let mut field =
+        let field =
             |field: Field, label: &'static str, input: &gpui::Entity<TextInput>| -> Stateful<Div> {
                 let row = div()
                     .id(label)
@@ -1472,7 +1501,7 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                             .text_color(solid(look.accent_text))
                             .child(say(label).to_uppercase()),
                     )
-                    .child(field_box(view, layout, field, input.clone(), cx));
+                    .child(field_box(view, input.clone()));
                 if let Some(anchor) = view.field_anchor(field) {
                     row.anchor_scroll(Some(anchor.clone()))
                 } else {
@@ -1583,28 +1612,58 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
     parts
 }
 
-/// The shared text input in its box, as Settings draws one, with a button
-/// that shows or hides the wizard's on-screen keyboard. The button stays
-/// available in `auto` mode even when a physical keyboard was found, so a
-/// keyboard cover cannot make the touch keyboard unreachable.
-fn field_box(
-    view: &Oobe,
-    layout: Layout,
-    field: Field,
-    input: gpui::Entity<TextInput>,
-    cx: &mut Context<Oobe>,
-) -> Div {
+/// The Android-like gesture pill at the bottom edge: it hints that the
+/// keyboard pulls up from there and widens and takes the accent while a
+/// pull is in progress. It is paint-only, so the edge's gesture receives
+/// the touch; it stays visible over a sheet or the keyboard.
+fn osk_gesture_bar(view: &Oobe, layout: Layout, now: std::time::Instant) -> Div {
     let look = &view.look;
-    let mut box_el = denial_look_gpui::input::press_anywhere(div(), &input)
+    let metrics = view.osk.metrics;
+    let dragging = view.osk.dragging();
+    let progress = view.osk.progress(now).clamp(0.0, 1.0);
+    // Bottom gesture bar closed; the keyboard's top handle when it is up.
+    let width = 104.0 - 68.0 * progress + if dragging { 10.0 * progress } else { 0.0 };
+    let height = 4.0 + if dragging { 1.0 } else { 0.0 };
+    let ink = if dragging {
+        look.accent
+    } else {
+        lerp_rgb(look.palette.secondary, look.palette.foreground, progress)
+    };
+    let alpha = if dragging {
+        0.62
+    } else {
+        0.42 - 0.18 * progress
+    };
+    let closed_bottom = layout.inset;
+    let open_bottom = metrics.panel_height - metrics.handle * 0.5;
+    let bottom = closed_bottom + (open_bottom - closed_bottom) * progress;
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .bottom(px(bottom))
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .w(px(width))
+                .h(px(height))
+                .rounded_full()
+                .bg(color(ink, alpha)),
+        )
+}
+
+/// The shared text input in its box, as Settings draws one.
+fn field_box(view: &Oobe, input: gpui::Entity<TextInput>) -> Div {
+    let look = &view.look;
+    denial_look_gpui::input::press_anywhere(div(), &input)
         .w_full()
         .flex_none()
         .min_w_0()
         .h(px(TOUCH))
         .flex()
         .items_center()
-        .gap(px(4.))
-        .pl(px(11.))
-        .pr(px(if view.osk_available { 4. } else { 11. }))
+        .px(px(11.))
         .rounded(control_radius(look))
         .bg(control_fill(look))
         .text_color(solid(look.palette.foreground))
@@ -1614,42 +1673,7 @@ fn field_box(
                 .min_w_0()
                 .text_color(solid(look.palette.foreground))
                 .child(input),
-        );
-    if view.osk_available {
-        let active = view.osk.shown && view.osk.focus == Some(field);
-        let ink = if active {
-            look.accent_text
-        } else {
-            look.palette.secondary
-        };
-        let hover = control_fill(look);
-        let pressed = color(look.palette.foreground, PRESSED_FILL);
-        box_el = box_el.child(
-            div()
-                .id(SharedString::from(format!("osk-toggle-{}", field.id())))
-                .flex_none()
-                .size(px(TOUCH))
-                .rounded(control_radius(look))
-                .flex()
-                .items_center()
-                .justify_center()
-                .when(active, |d| d.bg(color(look.accent, 0.18)))
-                .when(!layout.compact, |d| {
-                    d.cursor_pointer().hover(move |s| s.bg(hover))
-                })
-                .active(move |s| s.bg(pressed))
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |view, _, window, cx| {
-                        window.prevent_default();
-                        cx.stop_propagation();
-                        view.toggle_osk(field, window, cx);
-                    }),
-                )
-                .child(icon(Icon::Keyboard, px(18.), solid(ink))),
-        );
-    }
-    box_el
+        )
 }
 
 /// A labelled button inside an island; not live shows faint and does nothing.
@@ -1773,13 +1797,7 @@ fn sheet(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(fill("Password for {name}", &[("name", &network.name)])),
         )
-        .child(field_box(
-            view,
-            layout,
-            Field::WifiPassword,
-            view.wifi_password.clone(),
-            cx,
-        ))
+        .child(field_box(view, view.wifi_password.clone()))
         .child(
             div()
                 .flex()
@@ -1845,16 +1863,6 @@ fn osk_panel(view: &Oobe, cx: &mut Context<Oobe>) -> Stateful<Div> {
     let layer = osk.layer;
     let rows = osk::rows(layer);
     let count = rows.len();
-    // While a finger is on it, the handle widens and takes the accent, so
-    // the grip it offers is visible before and during the pull.
-    let dragging = osk.dragging();
-    let grip_w = if dragging { 46. } else { 36. };
-    let grip_h = if dragging { 5. } else { 4. };
-    let grip = if dragging {
-        color(look.accent, 0.62)
-    } else {
-        color(look.palette.foreground, 0.24)
-    };
     modal_sheet(look)
         .id("osk")
         .absolute()
@@ -1868,15 +1876,10 @@ fn osk_panel(view: &Oobe, cx: &mut Context<Oobe>) -> Stateful<Div> {
         .on_mouse_down(MouseButton::Left, |_, window, _| {
             window.prevent_default();
         })
-        .child(
-            div()
-                .flex_none()
-                .h(px(metrics.handle))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(div().w(px(grip_w)).h(px(grip_h)).rounded_full().bg(grip)),
-        )
+        // The draggable top handle is the same gesture pill that sat at the
+        // bottom before the panel rose; it is drawn over the panel by
+        // `osk_gesture_bar`, so this row only reserves its grab area.
+        .child(div().flex_none().h(px(metrics.handle)))
         .child(
             div()
                 .flex()

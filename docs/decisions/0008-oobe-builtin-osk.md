@@ -43,8 +43,11 @@ Rust + GPUI，不引入 Flutter / Dart，也不依赖外部宿主 OSK。这是�
   `RootPassword` / `RootAgain` / `WifiPassword`）的 `cx.on_focus` / `on_blur` 驱动
   `Osk::show` / `hide`；字段聚焦时调用 `window.dismiss_virtual_keyboard()` 压住宿主
   OSK 请求；切换字段时保持显示；Back / Next / 关闭 sheet 先聚焦根节点收起键盘。
-  每个输入框右侧有键盘按钮，可手动显示 / 收起内置 OSK；即使检测到物理键盘（`auto`
-  模式默认不自动弹出）也能通过该按钮唤起，`never` 模式隐藏按钮。
+  即使检测到物理键盘（`auto` 模式默认不自动弹出）也能手动唤起：输入框旁不再放
+  键盘按钮，改为窗口底部一条类似 Android 桌面的手势条（悬浮在页面与弹窗之上
+  始终显示），从手势条处上滑并在任意步骤打开内置 OSK；键盘拉起时同一条手势条随
+  面板升到键盘顶部成为顶部手势栏，下拉即可收起，不另画第二个底部条；没有输入框的
+  步骤打开为空键盘（不输入任何字段）；`never` 模式隐藏手势条与手势。
 - 输入：字符键通过 `EntityInputHandler::replace_text_in_range(None, text, window, cx)`
   插入当前字段；Backspace / Enter 通过 `window.dispatch_action` 派发
   `denial_look_gpui::input::Backspace` / `Enter` 给当前聚焦字段（Enter 触发
@@ -68,8 +71,8 @@ Rust + GPUI，不引入 Flutter / Dart，也不依赖外部宿主 OSK。这是�
   底部按钮的点击。按键记录按下 / 释放时刻：按下 60ms 内按下高亮，最短点亮 90ms，
   释放后 280ms 以 `ease_out_back` 回弹（带轻微过冲），表现为 accent 半透明叠层、
   accent 描边、accent 阴影与内容轻微位移；窗口级 `MouseUpEvent` 结束按压。下滑关闭
-  后释放字段焦点，上滑打开后下一帧重新聚焦字段（`Context::defer_in`），避免关闭后
-  立刻又被 `on_focus` 弹回。
+  后释放字段焦点，上滑打开后下一帧重新聚焦目标字段（`Context::defer_in`），避免
+  关闭后立刻又被 `on_focus` 弹回；没有目标字段的步骤只显示面板。
 - 外观：普通键 `control_fill(look)`，控制键更淡前景，空格更亮；Shift 选中用
   accent 背景，锁定用 `accent` 背景；图标用 `denial_look_gpui::Icon`
   （`ArrowUp` / `Backspace`）；文案 `Enter` 经 `say()` 本地化。
@@ -86,7 +89,7 @@ Rust + GPUI，不引入 Flutter / Dart，也不依赖外部宿主 OSK。这是�
   `greeters/oobe/packaging/greetd.toml` 已同步说明内置 OSK、能力范围与不再依赖宿主
   OSK。
 - 协议 / 配置：配置 `keyboard.show_osk` 取 `auto` / `always` / `never`（默认
-  `auto`：检测到物理键盘时不自动弹出，可用输入框旁键盘按钮手动唤起）；不新增第三方
+  `auto`：检测到物理键盘时不自动弹出，可从底部手势条上滑唤起）；不新增第三方
   依赖；继续使用 `denial_look_gpui::input` 与 Wayland `text-input-v3`。
 - 风险与后续：内置 OSK 只有单元测试与离线演示，尚未在真实触屏设备上验证；没有
   中文输入法；若未来 ADR-0001 的上游登录前宿主提供更好的 OSK / IME，可再评估是否

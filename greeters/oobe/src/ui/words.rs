@@ -262,8 +262,6 @@ pub static CHINESE: &[(&str, &str)] = &[
         "The configured session is not an absolute path",
         "配置的会话命令不是绝对路径",
     ),
-    // Keyboard.
-    ("Keyboard", "键盘"),
 ];
 
 #[cfg(test)]

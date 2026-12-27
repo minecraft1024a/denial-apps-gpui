@@ -65,13 +65,13 @@
     },
     "keyboard": {
       "type": "object",
-      "description": "How the wizard's built-in on-screen keyboard behaves. It is used only while a text field has focus; a physical keyboard still types into the fields either way.",
+      "description": "How the wizard's built-in on-screen keyboard behaves. A focused text field brings it up automatically; an Android-like gesture bar at the bottom (drawn over sheets, and riding up to become the keyboard's top handle) and the bottom-edge pull gesture can open it on any step (keys do nothing where there is no field), and a physical keyboard still types into the fields either way.",
       "properties": {
         "show_osk": {
           "type": "string",
           "enum": ["auto", "always", "never"],
           "default": "auto",
-          "description": "auto shows the on-screen keyboard unless a physical keyboard is found under /sys/class/input (if that directory cannot be read, the on-screen keyboard is shown); a keyboard button beside every input still lets the user summon it manually when a physical keyboard is present, and it can also be pulled up from the bottom edge or pulled down by its handle in any mode but never; always shows it automatically even with a physical keyboard; never hides it, its toggle button and its gestures, for a device whose keyboard the detection misses."
+          "description": "auto shows the on-screen keyboard unless a physical keyboard is found under /sys/class/input (if that directory cannot be read, the on-screen keyboard is shown); the bottom gesture bar and the pull-up edge gesture still let the user open it on any step when a physical keyboard is present, and it can be pulled down by its handle in any mode but never; always shows it automatically even with a physical keyboard; never hides it, its gesture bar and its gestures, for a device whose keyboard the detection misses."
         }
       },
       "additionalProperties": false
