@@ -14,7 +14,7 @@
 use std::time::Instant;
 
 use denial_look::motion::{IN, OUT};
-use denial_look::{Look, Tween, ease_out_cubic, lerp};
+use denial_look::{Look, Tween, ease_out_back, ease_out_cubic, lerp};
 
 /// A text field the keyboard can type into.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -353,6 +353,82 @@ pub enum KeyAction {
 /// Denial's keyboard.
 const SHIFT_DOUBLE_TAP_MS: u64 = 350;
 
+/// Denial's keyboard dismissal: pulling it down this far (lp), or flicking
+/// it down faster than this (lp/s), closes it; the same applies upward from
+/// the bottom edge to open it.
+const OPEN_DISTANCE: f32 = 86.0;
+const FLICK_VELOCITY: f32 = 400.0;
+
+/// A key's press feedback: a short press-in, a minimum lit time so a tap is
+/// visible, and a springy rebound with a slight overshoot.
+const PRESS_IN_MS: f32 = 60.0;
+const PRESS_MIN_MS: f32 = 90.0;
+const PRESS_REBOUND_MS: f32 = 280.0;
+
+/// Where a keyboard drag ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DragOutcome {
+    Open,
+    Close,
+}
+
+/// One drag of the keyboard panel: from the bottom edge up to open, or from
+/// its handle down to close. `progress` follows the finger from 0 to 1.
+struct DragState {
+    opening: bool,
+    start_y: f32,
+    start_progress: f32,
+    progress: f32,
+    last_y: f32,
+    last_at: Instant,
+    /// lp per second, positive downward.
+    velocity: f32,
+}
+
+/// A key held or recently pressed, for its press animation.
+struct KeyPress {
+    key: Key,
+    down_at: Instant,
+    released_at: Option<Instant>,
+}
+
+impl KeyPress {
+    /// Signed press amount: 1 while down, then rebounding through 0 with a
+    /// slight negative overshoot before resting.
+    fn amount(&self, now: Instant) -> f32 {
+        let elapsed = now.saturating_duration_since(self.down_at).as_secs_f32() * 1000.0;
+        let down = ease_out_cubic((elapsed / PRESS_IN_MS).clamp(0.0, 1.0));
+        let Some(released) = self.released_at else {
+            return down;
+        };
+        let released_for = now.saturating_duration_since(released).as_secs_f32() * 1000.0;
+        let held = released
+            .saturating_duration_since(self.down_at)
+            .as_secs_f32()
+            * 1000.0;
+        let linger = (PRESS_MIN_MS - held).max(0.0);
+        if released_for < linger {
+            return 1.0;
+        }
+        let t = ((released_for - linger) / PRESS_REBOUND_MS).clamp(0.0, 1.0);
+        1.0 - ease_out_back(t)
+    }
+
+    fn running(&self, now: Instant) -> bool {
+        let elapsed = now.saturating_duration_since(self.down_at).as_secs_f32() * 1000.0;
+        match self.released_at {
+            None => elapsed < PRESS_IN_MS,
+            Some(released) => {
+                let held = released
+                    .saturating_duration_since(self.down_at)
+                    .as_secs_f32()
+                    * 1000.0;
+                elapsed < held.max(PRESS_MIN_MS) + PRESS_REBOUND_MS
+            }
+        }
+    }
+}
+
 /// The keyboard's state and its opening / closing motion.
 pub struct Osk {
     pub layer: Layer,
@@ -360,11 +436,16 @@ pub struct Osk {
     last_shift: Option<Instant>,
     pub shown: bool,
     pub focus: Option<Field>,
+    /// The field last shown, so a bottom-edge swipe can bring the keyboard
+    /// back to it after a dismissal let go of focus.
+    pub last_field: Option<Field>,
     /// The panel's geometry for the current viewport, in lp.
     pub metrics: OskMetrics,
     from: f32,
     to: f32,
     motion: Tween,
+    drag: Option<DragState>,
+    press: Option<KeyPress>,
 }
 
 impl Osk {
@@ -375,10 +456,13 @@ impl Osk {
             last_shift: None,
             shown: false,
             focus: None,
+            last_field: None,
             metrics: OskMetrics::of(0.0, 0.0),
             from: 0.0,
             to: 0.0,
             motion: look.tween(0),
+            drag: None,
+            press: None,
         }
     }
 
@@ -387,8 +471,17 @@ impl Osk {
         self.metrics = OskMetrics::of(width, height);
     }
 
-    /// How much of the panel is up at `now`, `0..=1`.
+    /// Whether a finger or pointer is dragging the panel right now.
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// How much of the panel is up at `now`, `0..=1`. While dragging it
+    /// follows the finger.
     pub fn progress(&self, now: Instant) -> f32 {
+        if let Some(drag) = &self.drag {
+            return drag.progress.clamp(0.0, 1.0);
+        }
         lerp(
             self.from,
             self.to,
@@ -398,12 +491,18 @@ impl Osk {
     }
 
     pub fn running(&self, now: Instant) -> bool {
-        self.motion.running(now)
+        self.motion.running(now) || self.pressing(now)
     }
 
-    /// Whether any of the panel is still on screen, open or closing.
+    /// Whether a key's press animation is still moving.
+    pub fn pressing(&self, now: Instant) -> bool {
+        self.press.as_ref().is_some_and(|press| press.running(now))
+    }
+
+    /// Whether any of the panel is still on screen, open, closing or being
+    /// dragged.
     pub fn visible(&self, now: Instant) -> bool {
-        self.shown || self.progress(now) > 0.0
+        self.drag.is_some() || self.shown || self.progress(now) > 0.0
     }
 
     /// How much of the window the panel covers at `now`, in lp.
@@ -419,6 +518,7 @@ impl Osk {
     /// focus.
     pub fn show(&mut self, look: &Look, now: Instant) {
         let from = self.progress(now);
+        self.drag = None;
         self.from = from;
         self.to = 1.0;
         self.motion = look.tween(IN);
@@ -428,15 +528,140 @@ impl Osk {
 
     /// Starts closing.
     pub fn hide(&mut self, look: &Look, now: Instant) {
-        if !self.shown {
+        if !self.shown && self.drag.is_none() {
             return;
         }
         let from = self.progress(now);
+        self.drag = None;
         self.from = from;
         self.to = 0.0;
         self.motion = look.tween(OUT);
         self.shown = false;
         self.reset_keys();
+    }
+
+    /// Begins dragging the panel from `y`: upward from the bottom edge to
+    /// open (`opening`), or downward from the handle to close.
+    pub fn begin_drag(&mut self, look: &Look, now: Instant, opening: bool, y: f32) -> bool {
+        if self.drag.is_some() {
+            return false;
+        }
+        let current = self.progress(now);
+        if opening && current >= 0.999 {
+            return false;
+        }
+        if !opening && (!self.visible(now) || current <= 0.001) {
+            return false;
+        }
+        self.drag = Some(DragState {
+            opening,
+            start_y: y,
+            start_progress: current,
+            progress: current,
+            last_y: y,
+            last_at: now,
+            velocity: 0.0,
+        });
+        self.shown = true;
+        self.from = current;
+        self.to = current;
+        self.motion = look.tween(0);
+        if opening {
+            self.reset_keys();
+        }
+        true
+    }
+
+    /// Moves the dragged panel to `y` at `now`. Returns whether the visible
+    /// progress changed.
+    pub fn drag_to(&mut self, y: f32, now: Instant) -> bool {
+        let distance = self.metrics.panel_height.max(1.0);
+        let Some(drag) = &mut self.drag else {
+            return false;
+        };
+        let dt = now.saturating_duration_since(drag.last_at).as_secs_f32();
+        if dt > 0.001 {
+            let velocity = (y - drag.last_y) / dt;
+            drag.velocity = if dt > 0.016 {
+                velocity
+            } else {
+                0.5 * drag.velocity + 0.5 * velocity
+            };
+            drag.last_y = y;
+            drag.last_at = now;
+        }
+        let next = (drag.start_progress + (drag.start_y - y) / distance).clamp(0.0, 1.0);
+        let changed = (next - drag.progress).abs() > 0.0005;
+        drag.progress = next;
+        changed
+    }
+
+    /// Ends a drag at `now`: opens or closes according to how far it moved
+    /// and how fast it was flicked. A cancelled touch returns to the state
+    /// it started from.
+    pub fn end_drag(&mut self, look: &Look, now: Instant, cancelled: bool) -> Option<DragOutcome> {
+        let drag = self.drag.take()?;
+        let current = drag.progress;
+        let distance = self.metrics.panel_height.max(1.0);
+        let stale = now.saturating_duration_since(drag.last_at).as_secs_f32() > 0.12;
+        let velocity = if cancelled || stale {
+            0.0
+        } else {
+            drag.velocity
+        };
+        let flick_open = velocity <= -FLICK_VELOCITY;
+        let flick_close = velocity >= FLICK_VELOCITY;
+        let should_open = if cancelled {
+            !drag.opening
+        } else if drag.opening {
+            !flick_close && (flick_open || current * distance >= OPEN_DISTANCE)
+        } else {
+            !flick_close && (flick_open || (1.0 - current) * distance < OPEN_DISTANCE)
+        };
+        if should_open {
+            self.from = current;
+            self.to = 1.0;
+            self.motion = look.tween(IN);
+            self.shown = true;
+            Some(DragOutcome::Open)
+        } else {
+            self.from = current;
+            self.to = 0.0;
+            self.motion = look.tween(OUT);
+            self.shown = false;
+            self.reset_keys();
+            Some(DragOutcome::Close)
+        }
+    }
+
+    /// Records a key's press for its visible feedback.
+    fn start_press(&mut self, key: Key, now: Instant) {
+        self.press = Some(KeyPress {
+            key,
+            down_at: now,
+            released_at: None,
+        });
+    }
+
+    /// Releases the key being pressed, starting its linger and rebound.
+    pub fn release_press(&mut self, now: Instant) -> bool {
+        let Some(press) = &mut self.press else {
+            return false;
+        };
+        if press.released_at.is_some() {
+            return false;
+        }
+        press.released_at = Some(now);
+        true
+    }
+
+    /// The signed press amount for `key` at `now`, for its colours, glow
+    /// and bounce.
+    pub fn key_press(&self, key: Key, now: Instant) -> f32 {
+        self.press
+            .as_ref()
+            .filter(|press| press.key == key)
+            .map_or(0.0, |press| press.amount(now))
     }
 
     /// Resets the keys when focus moves to another field.
@@ -448,6 +673,7 @@ impl Osk {
 
     /// Presses `key`: updates Shift and the layer, and returns what to type.
     pub fn press(&mut self, key: Key, now: Instant) -> Option<KeyAction> {
+        self.start_press(key, now);
         match key {
             Key::Control { control, .. } => self.press_control(control, now),
             Key::Char { .. } => {
@@ -835,6 +1061,67 @@ mod tests {
             0.0
         );
         assert!(!osk.visible(now + std::time::Duration::from_millis(400)));
+    }
+
+    #[test]
+    fn dragging_up_opens_and_dragging_down_closes() {
+        let look = Look::from_settings(&serde_json::json!({}));
+        let now = Instant::now();
+        let mut osk = Osk::new(&look);
+        osk.fit(390.0, 844.0);
+        let height = osk.metrics.panel_height;
+        let step = std::time::Duration::from_millis(16);
+        let settle = std::time::Duration::from_secs(1);
+
+        assert!(osk.begin_drag(&look, now, true, 844.0));
+        assert!(osk.dragging());
+        assert_eq!(osk.progress(now), 0.0);
+        assert!(osk.visible(now));
+
+        osk.drag_to(844.0 - height * 0.5, now + step);
+        let half = osk.progress(now + step);
+        assert!((half - 0.5).abs() < 0.02, "the panel follows the finger");
+        assert_eq!(
+            osk.end_drag(&look, now + step * 2, false),
+            Some(DragOutcome::Open)
+        );
+        assert!(!osk.dragging());
+        assert!(osk.shown);
+        assert_eq!(osk.progress(now + step * 2 + settle), 1.0);
+
+        let top = 844.0 - height;
+        assert!(osk.begin_drag(&look, now + step * 2 + settle, false, top));
+        osk.drag_to(top + height * 0.8, now + step * 3 + settle);
+        assert_eq!(
+            osk.end_drag(&look, now + step * 4 + settle, false),
+            Some(DragOutcome::Close)
+        );
+        assert!(!osk.shown);
+        assert_eq!(osk.progress(now + step * 4 + settle + settle), 0.0);
+        assert!(!osk.visible(now + step * 4 + settle + settle));
+    }
+
+    #[test]
+    fn a_quick_tap_stays_lit_for_its_minimum_then_rebounds() {
+        let look = Look::from_settings(&serde_json::json!({}));
+        let now = Instant::now();
+        let mut osk = Osk::new(&look);
+        let key = Key::letter("a", "A", 10);
+        assert_eq!(osk.key_press(key, now), 0.0);
+
+        osk.press(key, now);
+        osk.release_press(now + std::time::Duration::from_millis(10));
+        assert!(
+            osk.key_press(key, now + std::time::Duration::from_millis(50)) >= 0.99,
+            "the minimum lit time makes a tap visible"
+        );
+        assert!(osk.pressing(now + std::time::Duration::from_millis(100)));
+        assert!(
+            osk.key_press(key, now + std::time::Duration::from_millis(500)) == 0.0,
+            "the rebound settles"
+        );
+        assert!(!osk.pressing(now + std::time::Duration::from_millis(500)));
+        assert!(!osk.release_press(now + std::time::Duration::from_millis(510)));
     }
 
     #[test]

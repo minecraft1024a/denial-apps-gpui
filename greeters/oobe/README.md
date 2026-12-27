@@ -30,6 +30,10 @@ Denial Welcome 仍会按自己的标记运行。
   输入；但每个输入框右侧都有键盘按钮，即使检测到物理键盘也能随时手动唤起 / 收起
   内置 OSK（`never` 模式下按钮隐藏）。管理员可用配置
   `keyboard.show_osk = "auto" | "always" | "never"` 覆盖默认行为。
+  键盘操作照 Denial 的边缘面板：从窗口底部手势区上滑打开（拖过约 86 lp 或快速上滑），
+  从键盘顶部 handle 下拉关闭，拖拽时面板跟随手指、handle 加宽并取 accent 色；按键有
+  按下高亮、accent 发光与描边，释放后短暂回弹（最短点亮 90 ms、回弹 280 ms），不再
+  是“按了没反应”。
   语言步骤切换语言会**立即**更新界面文案、步骤条、占位符与欢迎页问候，不需要重启
   （内置 OSK 文案、`Enter` 等也跟随切换）。
   **已知限制**：没有中文 / 日文等输入法（登录前没有
@@ -108,7 +112,7 @@ Schema 唯一事实来源：[`config.schema.json`](config.schema.json)。每个�
 | `steps.welcome` / `language` / `wifi` / `updates` / `account` | `true` | 是否显示该步骤；`account = false` 整份拒绝（无法在没有账号时完成） |
 | `account.shell` | `/bin/bash` | 新用户的登录 shell（绝对路径） |
 | `account.groups` | `["wheel", "video", "input", "audio"]` | 附加组；系统上不存在的组由服务过滤掉 |
-| `keyboard.show_osk` | `"auto"` | 内置 OSK 显示策略：`auto` 检测到物理键盘时不自动显示（输入框旁键盘按钮仍可手动唤起）、`always` 总是自动显示、`never` 从不显示且隐藏键盘按钮 |
+| `keyboard.show_osk` | `"auto"` | 内置 OSK 显示策略：`auto` 检测到物理键盘时不自动显示（输入框旁键盘按钮、底部上滑 / handle 下拉手势仍可手动唤起 / 收起）、`always` 总是自动显示、`never` 从不显示且隐藏键盘按钮与手势 |
 | `finish.command` | `/usr/bin/denial-session` | 完成后请 greetd 启动的会话命令（绝对路径） |
 
 非法字段值按字段回退默认值并告警；未知键保留在 `Config::unknown` 并告警；语法、
@@ -259,8 +263,8 @@ greetd 启动会话。完整验证只在 VM / 测试机 / 可丢弃镜像上进�
 - [ ] 完成后 greetd 直接进入新用户会话；注销 / 重启后进入正常登录管理器，而不是
       再次进入 OOBE
 - [ ] 非 `greeter` 用户调用 `org.denialwm.Oobe1` 被拒绝
-- [ ] 纯触屏设备：确认点字段弹出内置 OSK、点键输入正确（Shift / 锁定 / 符号层 / Backspace / Enter）、OSK 弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、账号步骤字段自动滚到可见、列表惯性滚动正常
-- [ ] 带物理键盘的设备：确认内置 OSK 默认不自动出现，物理键盘可直接输入；点输入框旁键盘按钮可手动唤起 / 收起 OSK；用 `keyboard.show_osk = "always"` / `"never"` 验证覆盖生效
+- [ ] 纯触屏设备：确认点字段弹出内置 OSK、点键输入正确（Shift / 锁定 / 符号层 / Backspace / Enter）、OSK 弹出 / 收起时布局与 Wi-Fi 密码 sheet 正确避让、账号步骤字段自动滚到可见、列表惯性滚动正常；从底部手势区上滑能打开 OSK（拖过约 86 lp 或快速上滑），从键盘顶部 handle 下拉能关闭且面板跟随手指，按键有明显的按下高亮 / 发光 / 回弹
+- [ ] 带物理键盘的设备：确认内置 OSK 默认不自动出现，物理键盘可直接输入；点输入框旁键盘按钮可手动唤起 / 收起 OSK；鼠标从窗口底部上拖也能打开、拖 handle 可关闭；用 `keyboard.show_osk = "always"` / `"never"` 验证覆盖生效
 - [ ] 步骤条下划线在各栏目（含左右两端）居中对齐，切换动画不偏移
 - [ ] 在语言步骤切换 English / 简体中文：确认整个界面（步骤条、标题、按钮、占位符、OSK 的 Enter、欢迎页问候）立即切换，无需重启
 

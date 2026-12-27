@@ -58,6 +58,18 @@ Rust + GPUI，不引入 Flutter / Dart，也不依赖外部宿主 OSK。这是�
   高度取宿主 `keyboard_inset` 与 `osk.visible_height` 的较大值，接入 `Layout`、
   底部命令区与 sheet 避让。账号步骤字段用 `ScrollHandle` / `ScrollAnchor` 在聚焦时
   滚到滚动区顶部。
+- 手势与反馈：照 Denial 的边缘面板，从窗口底部的手势区上滑打开（触屏在
+  `TouchPhase::Started` 时就从把手处 claim，鼠标则在底部边缘按下后、指针上移 6 lp
+  才真正开始，所以原地点击不会误开；鼠标的 24 lp 边缘可能压住按钮的最下沿，但只有
+  拖动才会触发，点击不受影响），`Osk` 记录拖拽状态，面板跟随手指；拖过
+  `OPEN_DISTANCE = 86 lp` 或快速上滑 `FLICK_VELOCITY = 400 lp/s` 即打开，取消则回位），
+  从键盘顶部 handle（`OskMetrics::handle` 高、handle 下方留白可抓）下拉关闭，拖拽时
+  面板跟随手指、handle 加宽并取 accent；底部手势区只占命令区留空的 gutter，不会吞掉
+  底部按钮的点击。按键记录按下 / 释放时刻：按下 60ms 内按下高亮，最短点亮 90ms，
+  释放后 280ms 以 `ease_out_back` 回弹（带轻微过冲），表现为 accent 半透明叠层、
+  accent 描边、accent 阴影与内容轻微位移；窗口级 `MouseUpEvent` 结束按压。下滑关闭
+  后释放字段焦点，上滑打开后下一帧重新聚焦字段（`Context::defer_in`），避免关闭后
+  立刻又被 `on_focus` 弹回。
 - 外观：普通键 `control_fill(look)`，控制键更淡前景，空格更亮；Shift 选中用
   accent 背景，锁定用 `accent` 背景；图标用 `denial_look_gpui::Icon`
   （`ArrowUp` / `Backspace`）；文案 `Enter` 经 `say()` 本地化。

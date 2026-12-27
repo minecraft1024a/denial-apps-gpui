@@ -147,6 +147,16 @@ pub struct Oobe {
     /// Off on a device with a physical keyboard in `auto` mode until the
     /// user presses a field's keyboard button.
     pub osk_enabled: bool,
+    /// A field to focus after the next frame, for a keyboard gesture that
+    /// brought the panel back up.
+    pub pending_focus: Option<Field>,
+    /// Whether to let go of the focused field after the next frame, for a
+    /// keyboard gesture that pulled the panel down.
+    pub release_focus: bool,
+    /// Where a mouse button went down in the bottom gesture gutter, before
+    /// it has moved far enough to be a keyboard pull. A plain click there
+    /// stays a click; it becomes a drag only once the pointer moves up.
+    pub pending_osk_edge: Option<f32>,
     /// The step's scroll view, so a field can be brought above the keyboard.
     pub step_scroll: ScrollHandle,
     /// Where each account field sits in the step's scroll view.
@@ -300,6 +310,9 @@ impl Oobe {
             osk,
             osk_available,
             osk_enabled,
+            pending_focus: None,
+            release_focus: false,
+            pending_osk_edge: None,
             step_scroll,
             field_anchors,
             _subscriptions: subscriptions,
@@ -403,11 +416,114 @@ impl Oobe {
         self.osk
             .fit(f32::from(viewport.width), f32::from(viewport.height));
         self.osk.focus = Some(field);
+        self.osk.last_field = Some(field);
         self.osk.show(&self.look, Instant::now());
         // The keyboard takes the lower part of the step; bring the field to
         // the top of the scroll view so it stays in sight.
         if let Some(anchor) = self.field_anchor(field) {
             anchor.scroll_to(window, cx);
+        }
+    }
+
+    /// The field a bottom-edge swipe should bring the keyboard back for, if
+    /// the step has one. On the first-run account step that is the field last
+    /// typed in, or the username before anything was; the Wi-Fi password is
+    /// reachable while its sheet is up. Steps without fields do not claim
+    /// the edge.
+    fn swipe_field(&self) -> Option<Field> {
+        match self.flow.step() {
+            Step::Account if !self.flow.account.created => match self.osk.last_field {
+                Some(
+                    field @ (Field::Username
+                    | Field::RealName
+                    | Field::Password
+                    | Field::Again
+                    | Field::RootPassword
+                    | Field::RootAgain),
+                ) => Some(field),
+                _ => Some(Field::Username),
+            },
+            Step::Wifi if self.sheet.is_visible() => Some(Field::WifiPassword),
+            _ => None,
+        }
+    }
+
+    /// Starts a drag of the on-screen keyboard: up from the bottom edge to
+    /// bring it back (`opening`), or down from its handle to pull it away.
+    /// Returns whether the drag started, so a touch only claims the gesture
+    /// when it is for the keyboard.
+    pub fn begin_osk_drag(&mut self, opening: bool, y: f32, cx: &mut Context<Self>) -> bool {
+        if !self.osk_available {
+            return false;
+        }
+        let now = Instant::now();
+        if opening {
+            if self.osk.visible(now) {
+                return false;
+            }
+            let Some(field) = self.swipe_field() else {
+                return false;
+            };
+            if !self.osk.begin_drag(&self.look, now, true, y) {
+                return false;
+            }
+            self.pending_osk_edge = None;
+            self.osk.focus = Some(field);
+            self.osk.last_field = Some(field);
+        } else if !self.osk.begin_drag(&self.look, now, false, y) {
+            return false;
+        }
+        cx.notify();
+        true
+    }
+
+    /// Notes where a mouse button went down in the bottom gesture gutter.
+    /// A click that stays put is still a click; a pull upward opens the
+    /// keyboard.
+    pub fn arm_osk_edge(&mut self, y: f32) {
+        self.pending_osk_edge = Some(y);
+    }
+
+    /// Lets go of a gutter press that never turned into a pull.
+    pub fn disarm_osk_edge(&mut self) {
+        self.pending_osk_edge = None;
+    }
+
+    /// Moves the dragged keyboard panel to `y`.
+    pub fn drag_osk(&mut self, y: f32, cx: &mut Context<Self>) {
+        if self.osk.drag_to(y, Instant::now()) {
+            cx.notify();
+        }
+    }
+
+    /// Ends a keyboard drag, settling it open or closed. A close lets go of
+    /// the field so the panel does not come straight back; an open brings
+    /// the field's keyboard focus back on the next frame.
+    pub fn end_osk_drag(&mut self, cancelled: bool, cx: &mut Context<Self>) {
+        let Some(outcome) = self.osk.end_drag(&self.look, Instant::now(), cancelled) else {
+            return;
+        };
+        match outcome {
+            crate::app::osk::DragOutcome::Open => {
+                self.osk_enabled = true;
+                if let Some(field) = self.osk.focus.or(self.osk.last_field) {
+                    self.osk.focus = Some(field);
+                    self.osk.last_field = Some(field);
+                    self.pending_focus = Some(field);
+                }
+            }
+            crate::app::osk::DragOutcome::Close => {
+                self.osk.focus = None;
+                self.release_focus = true;
+            }
+        }
+        cx.notify();
+    }
+
+    /// Ends a key's press, starting its visible rebound.
+    pub fn release_osk_key(&mut self, cx: &mut Context<Self>) {
+        if self.osk.release_press(Instant::now()) {
+            cx.notify();
         }
     }
 
@@ -970,6 +1086,19 @@ fn step_allowed(config: &Config, step: Step) -> bool {
 impl gpui::Render for Oobe {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
         self.now = Instant::now();
+        if self.release_focus {
+            self.release_focus = false;
+            cx.defer_in(window, |view, window, cx| {
+                window.focus(&view.focus, cx);
+            });
+        }
+        if let Some(field) = self.pending_focus.take() {
+            let input = self.field_entity(field).clone();
+            cx.defer_in(window, move |_view, window, cx| {
+                let handle = input.read(cx).focus_handle(cx);
+                window.focus(&handle, cx);
+            });
+        }
         let viewport = window.viewport_size();
         self.osk
             .fit(f32::from(viewport.width), f32::from(viewport.height));

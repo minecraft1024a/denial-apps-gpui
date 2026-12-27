@@ -257,20 +257,24 @@ pub struct Account {
 }
 
 impl Account {
-    /// Why the step cannot go on, in words; `None` when it can. A fault
-    /// from a refused request is kept in words, since it came in words.
-    pub fn fault(&self) -> Option<Cow<'_, str>> {
+    /// Why the username cannot be accepted, in words; `None` when it is
+    /// valid or the user already exists.
+    pub fn name_fault(&self) -> Option<Cow<'_, str>> {
         if self.created {
             return None;
         }
-        if self.busy {
-            return Some(Cow::Borrowed("Creating the user…"));
-        }
-        if let Some(fault) = &self.fault {
-            return Some(Cow::Borrowed(fault.as_str()));
-        }
         if let Err(fault) = NewUser::check_name(&self.username) {
             return Some(Cow::Borrowed(fault.message()));
+        }
+        None
+    }
+
+    /// Why the user password fields cannot be accepted, in words; `None`
+    /// when they are valid or the user already exists. The view shows this
+    /// beside the user password fields.
+    pub fn password_fault(&self) -> Option<Cow<'_, str>> {
+        if self.created {
+            return None;
         }
         if self.password.is_empty() {
             return Some(Cow::Borrowed("Enter a password"));
@@ -283,6 +287,16 @@ impl Account {
         if self.password != self.again {
             return Some(Cow::Borrowed("The passwords do not match"));
         }
+        None
+    }
+
+    /// Why the optional root password fields cannot be accepted, in words;
+    /// `None` when they are valid, empty, or the user already exists. The
+    /// view shows this beside the root password fields.
+    pub fn root_password_fault(&self) -> Option<Cow<'_, str>> {
+        if self.created {
+            return None;
+        }
         if self.root_password != self.root_again {
             return Some(Cow::Borrowed("The root passwords do not match"));
         }
@@ -290,6 +304,68 @@ impl Account {
             return Some(Cow::Borrowed(
                 "The root password is too short (8 characters at least)",
             ));
+        }
+        None
+    }
+
+    /// The username's fault to show while the form is being filled in:
+    /// nothing before the first letter, then the first rule it breaks.
+    pub fn username_hint(&self) -> Option<Cow<'_, str>> {
+        if self.created || self.username.is_empty() {
+            return None;
+        }
+        self.name_fault()
+    }
+
+    /// The user password's fault to show in its own field group: nothing
+    /// while the whole form is still blank, a nudge once the username is in,
+    /// then the first rule the group breaks. The root group is separate.
+    pub fn password_hint(&self) -> Option<Cow<'_, str>> {
+        if self.created {
+            return None;
+        }
+        if self.password.is_empty() && self.again.is_empty() {
+            if self.username.is_empty() {
+                return None;
+            }
+            return Some(Cow::Borrowed("Enter a password"));
+        }
+        self.password_fault()
+    }
+
+    /// The optional root password's fault to show in its own field group:
+    /// nothing while both root fields are empty, then the first rule they
+    /// break. The user password group is separate.
+    pub fn root_password_hint(&self) -> Option<Cow<'_, str>> {
+        if self.created {
+            return None;
+        }
+        if self.root_password.is_empty() && self.root_again.is_empty() {
+            return None;
+        }
+        self.root_password_fault()
+    }
+
+    /// Why the step cannot go on, in words; `None` when it can. A fault
+    /// from a refused request is kept in words, since it came in words.
+    pub fn fault(&self) -> Option<Cow<'_, str>> {
+        if self.created {
+            return None;
+        }
+        if self.busy {
+            return Some(Cow::Borrowed("Creating the user…"));
+        }
+        if let Some(fault) = &self.fault {
+            return Some(Cow::Borrowed(fault.as_str()));
+        }
+        if let Some(fault) = self.name_fault() {
+            return Some(fault);
+        }
+        if let Some(fault) = self.password_fault() {
+            return Some(fault);
+        }
+        if let Some(fault) = self.root_password_fault() {
+            return Some(fault);
         }
         None
     }
@@ -956,6 +1032,83 @@ mod tests {
         let request = account.request("/bin/bash", &[]).unwrap();
         assert_eq!(request.real_name, "Alice Smith");
         assert_eq!(request.root_password, "root secret");
+    }
+
+    #[test]
+    fn password_faults_are_reported_by_their_own_group() {
+        let mut account = Account {
+            username: "alice".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            account.name_fault().as_deref(),
+            None,
+            "the username is valid"
+        );
+        assert_eq!(
+            account.password_fault().as_deref(),
+            Some("Enter a password")
+        );
+        assert_eq!(account.root_password_fault(), None, "root stays optional");
+
+        account.password = "short".into();
+        assert_eq!(
+            account.password_fault().as_deref(),
+            Some("The password is too short (8 characters at least)")
+        );
+        account.password = "long enough".into();
+        account.again = "long enough".into();
+        assert_eq!(account.password_fault(), None);
+
+        account.root_password = "root secret".into();
+        assert_eq!(
+            account.root_password_fault().as_deref(),
+            Some("The root passwords do not match")
+        );
+        assert_eq!(
+            account.password_fault(),
+            None,
+            "a root fault does not show in the user password box"
+        );
+        account.root_again = "root secret".into();
+        assert_eq!(account.root_password_fault(), None);
+    }
+
+    #[test]
+    fn hints_stay_quiet_until_their_group_is_used() {
+        let mut account = Account::default();
+        assert_eq!(account.username_hint(), None);
+        assert_eq!(account.password_hint(), None);
+        assert_eq!(account.root_password_hint(), None);
+
+        account.username = "alice".into();
+        assert_eq!(account.username_hint(), None);
+        assert_eq!(
+            account.password_hint().as_deref(),
+            Some("Enter a password"),
+            "once the username is in, the empty password group says what it needs"
+        );
+        assert_eq!(account.root_password_hint(), None);
+
+        account.password = "short".into();
+        assert_eq!(
+            account.password_hint().as_deref(),
+            Some("The password is too short (8 characters at least)")
+        );
+        account.root_again = "root secret".into();
+        assert_eq!(
+            account.root_password_hint().as_deref(),
+            Some("The root passwords do not match"),
+            "the root group explains itself in its own box"
+        );
+        assert_eq!(
+            account.password_hint().as_deref(),
+            Some("The password is too short (8 characters at least)"),
+            "a root fault does not replace the user password's"
+        );
+
+        account.username.clear();
+        assert_eq!(account.username_hint(), None);
     }
 
     #[test]

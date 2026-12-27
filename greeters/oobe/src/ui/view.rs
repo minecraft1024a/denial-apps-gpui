@@ -19,8 +19,10 @@ use denial_look_gpui::{
     island_list, keep_count, modal_island, modal_layer, modal_sheet, solid,
 };
 use gpui::{
-    AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, MouseButton, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, Window, div, list, prelude::*, px, relative,
+    AnyElement, BoxShadow, ClickEvent, Context, DispatchPhase, Div, FontWeight, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, TouchDragEvent, TouchPhase, Window, canvas, div, list,
+    prelude::*, px, relative,
 };
 
 use crate::app::flow::{Step, Updates};
@@ -43,6 +45,13 @@ const ROW_PAD: f32 = 16.0;
 const ROW_GAP: f32 = 14.0;
 /// A setting's icon tile.
 const TILE: f32 = 33.0;
+/// How far a pointer must move up from the bottom gutter before it counts
+/// as a pull for the keyboard, so a shaky click stays a click.
+const PULL_SLOP: f32 = 6.0;
+/// How much of the bottom edge answers a mouse pull, which may overlap a
+/// command's lowest pixels: a drag that starts there still opens the
+/// keyboard, while a click that stays put never does.
+const MOUSE_EDGE: f32 = 24.0;
 
 /// How the window is laid out at its current size: on a phone (or a tall
 /// window) the mobile edges and gesture inset apply and the strip and
@@ -197,7 +206,152 @@ pub fn render(view: &Oobe, window: &mut Window, cx: &mut Context<Oobe>) -> AnyEl
     if view.osk.visible(now) {
         root = root.child(osk_panel(view, cx));
     }
+    // A full-window, paint-only layer that follows drags: up from the bottom
+    // gutter to bring the keyboard back, down from its handle to pull it
+    // away. It has no hitbox, so taps reach the buttons under it. A touch
+    // claims the gutter itself, the strip the commands leave free, so it
+    // never swallows a button tap; a mouse is only remembered there and
+    // becomes a pull once it moves, so a click stays a click even if it
+    // starts on a button's edge.
+    let edge = if layout.compact {
+        bottom_inset(0.0)
+    } else {
+        layout.inset
+    };
+    let mouse_edge = edge.max(MOUSE_EDGE);
+    root = root.child(osk_gestures(cx, edge, mouse_edge));
     root.into_any_element()
+}
+
+/// The window-level listeners for the keyboard's gestures: the bottom edge
+/// opens it (a touch claims it at once, a mouse only once it moves), and its
+/// handle pulls it down, with a mouse too, for the desktop.
+fn osk_gestures(cx: &mut Context<Oobe>, edge: f32, mouse_edge: f32) -> AnyElement {
+    let view = cx.entity();
+    canvas(
+        |_, _, _| {},
+        move |_, _, window, cx| {
+            let _ = cx;
+            let touches = view.clone();
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                let y = f32::from(event.position.y);
+                let start = f32::from(event.start_position.y);
+                let height = f32::from(window.viewport_size().height);
+                match event.phase {
+                    TouchPhase::Started => {
+                        let opening = start >= height - edge;
+                        let top = touches.read_with(cx, |view, _| osk_top(view, height));
+                        let on_handle = top.is_some_and(|top| {
+                            start >= top
+                                && start <= top + touches.read_with(cx, |view, _| osk_grab(view))
+                        });
+                        let began = if opening {
+                            touches.update(cx, |view, cx| view.begin_osk_drag(true, start, cx))
+                        } else if on_handle {
+                            touches.update(cx, |view, cx| view.begin_osk_drag(false, start, cx))
+                        } else {
+                            false
+                        };
+                        if began {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
+                    TouchPhase::Moved => {
+                        if touches.read(cx).osk.dragging() {
+                            touches.update(cx, |view, cx| view.drag_osk(y, cx));
+                        }
+                    }
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        let dragging = touches.read(cx).osk.dragging();
+                        if dragging {
+                            let cancelled = event.phase == TouchPhase::Cancelled;
+                            touches.update(cx, |view, cx| view.end_osk_drag(cancelled, cx));
+                        }
+                        touches.update(cx, |view, _| view.disarm_osk_edge());
+                    }
+                }
+            });
+
+            let mouse = view.clone();
+            window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                    return;
+                }
+                let y = f32::from(event.position.y);
+                let height = f32::from(window.viewport_size().height);
+                let top = mouse.read_with(cx, |view, _| osk_top(view, height));
+                if let Some(top) = top {
+                    let grab = mouse.read_with(cx, |view, _| osk_grab(view));
+                    if y >= top && y <= top + grab {
+                        let began = mouse.update(cx, |view, cx| view.begin_osk_drag(false, y, cx));
+                        if began {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }
+                    }
+                } else if y >= height - mouse_edge {
+                    // A press in the gutter is only remembered: a click that
+                    // stays put stays a click, and a pull upward opens the
+                    // keyboard once the pointer has moved.
+                    mouse.update(cx, |view, _| view.arm_osk_edge(y));
+                }
+            });
+
+            let moved = view.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                if phase != DispatchPhase::Bubble || !event.dragging() {
+                    return;
+                }
+                let y = f32::from(event.position.y);
+                if moved.read(cx).osk.dragging() {
+                    moved.update(cx, |view, cx| view.drag_osk(y, cx));
+                } else if let Some(start) = moved.read(cx).pending_osk_edge
+                    && y < start - PULL_SLOP
+                {
+                    moved.update(cx, |view, cx| {
+                        view.begin_osk_drag(true, start, cx);
+                        view.drag_osk(y, cx);
+                    });
+                }
+            });
+
+            let up = view.clone();
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase != DispatchPhase::Bubble || event.button != MouseButton::Left {
+                    return;
+                }
+                let dragging = up.read(cx).osk.dragging();
+                up.update(cx, |view, cx| {
+                    if dragging {
+                        view.end_osk_drag(false, cx);
+                    }
+                    view.disarm_osk_edge();
+                    view.release_osk_key(cx);
+                });
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
+/// The top of the on-screen keyboard in window coordinates, if it is up.
+fn osk_top(view: &Oobe, height: f32) -> Option<f32> {
+    if !view.osk.visible(view.now) {
+        return None;
+    }
+    Some(height - view.osk.metrics.panel_height * view.osk.progress(view.now))
+}
+
+/// How tall the keyboard's draggable top edge is: the handle and the padding
+/// under it, before the keys begin.
+fn osk_grab(view: &Oobe) -> f32 {
+    view.osk.metrics.handle + view.osk.metrics.pad_top
 }
 
 /// The strip of steps: each a numbered circle over its name, the one shown
@@ -324,6 +478,33 @@ fn notice(look: &Look, text: impl Into<SharedString>) -> Div {
         .px(px(ROW_PAD))
         .flex()
         .child(chip(look).child(say(text)))
+}
+
+/// A fault inside the island whose fields it is about: the field group's
+/// own edge, a tint of the error colour and its icon, so the user password
+/// and the root password each explain themselves in place.
+fn fault_box(look: &Look, text: impl Into<SharedString>) -> Div {
+    div()
+        .mx(px(ROW_PAD))
+        .mb(px(12.))
+        .px(px(12.))
+        .py(px(9.))
+        .rounded(px(nested_radius(look.group_radius(), ROW_PAD)))
+        .bg(color(look.palette.error, 0.12))
+        .border_1()
+        .border_color(color(look.palette.error, 0.35))
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(icon(Icon::Alert, px(16.), solid(look.palette.error)))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.5))
+                .text_color(solid(look.palette.error))
+                .child(say(text)),
+        )
 }
 
 /// How wide `text` is at `size`, enough to keep the middle greeting clear
@@ -1298,14 +1479,25 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                     row
                 }
             };
+        let username_hint = account.username_hint();
+        let password_hint = account.password_hint();
+        let root_hint = account.root_password_hint();
         parts.push(
             island(look)
                 .flex()
                 .flex_col()
                 .child(field(Field::Username, "Username", &view.username))
                 .child(field(Field::RealName, "Your name", &view.real_name))
+                .children(username_hint.map(|fault| fault_box(look, fault)))
+                .into_any_element(),
+        );
+        parts.push(
+            island(look)
+                .flex()
+                .flex_col()
                 .child(field(Field::Password, "Password", &view.password))
                 .child(field(Field::Again, "Repeat the password", &view.again))
+                .children(password_hint.map(|fault| fault_box(look, fault)))
                 .into_any_element(),
         );
         parts.push(
@@ -1361,6 +1553,7 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                     "Repeat root password",
                     &view.root_again,
                 ))
+                .children(root_hint.map(|fault| fault_box(look, fault)))
                 .child(
                     div()
                         .px(px(ROW_PAD))
@@ -1376,12 +1569,8 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
         );
         let fault = if account.busy {
             Some("Creating the user…".to_owned())
-        } else if let Some(fault) = &account.fault {
-            Some(fault.clone())
-        } else if !account.username.is_empty() {
-            account.fault().map(|fault| fault.into_owned())
         } else {
-            None
+            account.fault.as_ref().cloned()
         };
         if let Some(fault) = fault {
             parts.push(notice(look, fault).into_any_element());
@@ -1656,6 +1845,16 @@ fn osk_panel(view: &Oobe, cx: &mut Context<Oobe>) -> Stateful<Div> {
     let layer = osk.layer;
     let rows = osk::rows(layer);
     let count = rows.len();
+    // While a finger is on it, the handle widens and takes the accent, so
+    // the grip it offers is visible before and during the pull.
+    let dragging = osk.dragging();
+    let grip_w = if dragging { 46. } else { 36. };
+    let grip_h = if dragging { 5. } else { 4. };
+    let grip = if dragging {
+        color(look.accent, 0.62)
+    } else {
+        color(look.palette.foreground, 0.24)
+    };
     modal_sheet(look)
         .id("osk")
         .absolute()
@@ -1676,13 +1875,7 @@ fn osk_panel(view: &Oobe, cx: &mut Context<Oobe>) -> Stateful<Div> {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .w(px(36.))
-                        .h(px(4.))
-                        .rounded_full()
-                        .bg(color(look.palette.foreground, 0.24)),
-                ),
+                .child(div().w(px(grip_w)).h(px(grip_h)).rounded_full().bg(grip)),
         )
         .child(
             div()
@@ -1726,6 +1919,11 @@ fn osk_key(
     let shift = view.osk.shift;
     let locked = control == Some(Control::Shift) && shift == Shift::Locked;
     let selected = control == Some(Control::Shift) && shift.active();
+    // A held key stays lit; a released one settles back through a small
+    // springy overshoot, so even a quick tap reads as a press.
+    let press = view.osk.key_press(key, view.now).clamp(-0.12, 1.0);
+    let amount = press.max(0.0);
+    let rebound = (-press).max(0.0);
     let ink = if locked {
         look.on_accent
     } else if selected {
@@ -1735,6 +1933,7 @@ fn osk_key(
     } else {
         fg
     };
+    let ink = lerp_rgb(ink, look.on_accent, amount);
     let background = if locked {
         solid(look.accent)
     } else if selected {
@@ -1745,13 +1944,6 @@ fn osk_key(
         color(fg, 0.04)
     } else {
         control_fill(look)
-    };
-    let pressed = if locked {
-        solid(lerp_rgb(look.accent, fg, PRESSED_FILL))
-    } else if selected {
-        color(look.accent, 0.34)
-    } else {
-        color(fg, PRESSED_FILL)
     };
     let content: AnyElement = match control {
         Some(Control::Shift) => {
@@ -1778,13 +1970,17 @@ fn osk_key(
         row_ix,
         key_ix
     ));
-    div()
+    let radius = control_radius(look);
+    let mut key_el = div()
         .id(id)
+        .relative()
         .flex_grow(key.flex())
         .flex_basis(px(0.))
         .min_w_0()
-        .rounded(control_radius(look))
+        .rounded(radius)
         .bg(background)
+        .border_1()
+        .border_color(color(look.accent, 0.85 * amount))
         .text_color(solid(ink))
         .text_size(px(if control.is_some() {
             metrics.shortcut_text
@@ -1799,7 +1995,6 @@ fn osk_key(
         .flex()
         .items_center()
         .justify_center()
-        .active(move |s| s.bg(pressed))
         .on_mouse_down(
             MouseButton::Left,
             cx.listener(move |view, _, window, cx| {
@@ -1807,6 +2002,29 @@ fn osk_key(
                 cx.stop_propagation();
                 view.press_osk_key(key, window, cx);
             }),
-        )
-        .child(content)
+        );
+    if amount > 0.001 {
+        key_el = key_el
+            .shadow(vec![
+                BoxShadow::new(px(0.), px(0.), color(look.accent, 0.26 * amount))
+                    .blur_radius(px(12.))
+                    .spread_radius(px(1.)),
+            ])
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .bg(color(look.accent, 0.30 * amount)),
+            );
+    }
+    key_el.child(
+        div()
+            .relative()
+            .top(px(1.2 * amount - 0.8 * rebound))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(content),
+    )
 }

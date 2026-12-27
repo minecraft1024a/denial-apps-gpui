@@ -163,8 +163,11 @@ OOBE 是第一个按上述形态落地的登录前组件，位于 `greeters/oobe
   与 Shift / Backspace / Enter / 符号层，没有中文 IME；不依赖宿主提供 OSK，并把
   内置 OSK 高度接入键盘避让。启动时读取 `/sys/class/input`，检测到物理键盘时默认
   不自动弹出，但输入框旁的键盘按钮可手动唤起 / 收起（配置
-  `keyboard.show_osk` 可覆盖为 `auto` / `always` / `never`）。这是“禁止内嵌 OSK”
-  规则在 OOBE 的例外。
+  `keyboard.show_osk` 可覆盖为 `auto` / `always` / `never`）。键盘也照 Denial 的
+  边缘面板操作：从底部手势区上滑打开（拖过 86 lp 或快速上滑），从键盘顶部 handle
+  下拉关闭，拖拽时面板跟随手指；按键有按压高亮、accent 发光、边框与轻微回弹。
+  触屏与鼠标都可以这样拉动面板。
+  这是“禁止内嵌 OSK”规则在 OOBE 的例外。
 - 界面语言：语言步骤切换 English / 简体中文时立即更新全部文案、步骤条、输入框
   占位符、内置 OSK 的 `Enter` 与欢迎页问候，无需重启。
 
