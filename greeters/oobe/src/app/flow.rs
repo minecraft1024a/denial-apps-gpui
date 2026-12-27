@@ -377,11 +377,9 @@ impl Account {
         }
         Ok(NewUser {
             name: self.username.clone(),
-            real_name: if self.real_name.is_empty() {
-                self.username.clone()
-            } else {
-                self.real_name.clone()
-            },
+            // The full name is optional; an empty one is sent as empty so the
+            // account shows its username rather than a made-up name.
+            real_name: self.real_name.clone(),
             password: self.password.clone(),
             root_password: self.root_password.clone(),
             shell: shell.to_owned(),
@@ -1023,8 +1021,8 @@ mod tests {
         let request = account.request("/bin/bash", &["wheel".into()]).unwrap();
         assert_eq!(request.root_password, "", "empty leaves root locked");
         assert_eq!(
-            request.real_name, "alice",
-            "an empty real name is the username"
+            request.real_name, "",
+            "an empty real name stays empty rather than copying the username"
         );
         account.real_name = "Alice Smith".into();
         account.root_password = "root secret".into();

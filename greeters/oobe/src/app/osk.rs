@@ -29,6 +29,17 @@ pub enum Field {
 }
 
 impl Field {
+    /// Every field, in a stable order for state kept per field.
+    pub const ALL: [Field; 7] = [
+        Field::Username,
+        Field::RealName,
+        Field::Password,
+        Field::Again,
+        Field::RootPassword,
+        Field::RootAgain,
+        Field::WifiPassword,
+    ];
+
     /// A stable name for element IDs.
     pub fn id(self) -> &'static str {
         match self {
@@ -40,6 +51,32 @@ impl Field {
             Field::RootAgain => "root-again",
             Field::WifiPassword => "wifi-password",
         }
+    }
+
+    /// This field's place in [`Field::ALL`], for per-field state.
+    pub fn index(self) -> usize {
+        match self {
+            Field::Username => 0,
+            Field::RealName => 1,
+            Field::Password => 2,
+            Field::Again => 3,
+            Field::RootPassword => 4,
+            Field::RootAgain => 5,
+            Field::WifiPassword => 6,
+        }
+    }
+
+    /// Whether the field holds a password, shown as dots that can be
+    /// revealed for a look.
+    pub fn secret(self) -> bool {
+        matches!(
+            self,
+            Field::Password
+                | Field::Again
+                | Field::RootPassword
+                | Field::RootAgain
+                | Field::WifiPassword
+        )
     }
 }
 

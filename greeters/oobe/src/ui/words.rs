@@ -195,6 +195,14 @@ pub static CHINESE: &[(&str, &str)] = &[
     ),
     ("Username", "用户名"),
     ("Your name", "您的姓名"),
+    (
+        "You sign in with this, and it names your home folder.",
+        "用它登录，也是您的主目录名。",
+    ),
+    (
+        "Optional. The name the sign-in screen and apps show.",
+        "可选。登录界面和应用里显示的名字。",
+    ),
     ("Repeat the password", "再次输入密码"),
     ("Root account", "root 账号"),
     ("Optional", "可选"),

@@ -48,6 +48,10 @@ Rust + GPUI，不引入 Flutter / Dart，也不依赖外部宿主 OSK。这是�
   始终显示），从手势条处上滑并在任意步骤打开内置 OSK；键盘拉起时同一条手势条随
   面板升到键盘顶部成为顶部手势栏，下拉即可收起，不另画第二个底部条；没有输入框的
   步骤打开为空键盘（不输入任何字段）；`never` 模式隐藏手势条与手势。
+- 密码明文：5 个密码字段（`Password` / `Again` / `RootPassword` / `RootAgain` /
+  `WifiPassword`）的输入框内有一个眼睛按钮，点一下把圆点换成明文、再点回圆点；
+  它不抢焦点（输入框的 `press_anywhere` 只包住文本区），切换步骤、创建账号后或为
+  另一个网络输入时自动恢复掩码。用户名与姓名不是密码，没有这个按钮。
 - 输入：字符键通过 `EntityInputHandler::replace_text_in_range(None, text, window, cx)`
   插入当前字段；Backspace / Enter 通过 `window.dispatch_action` 派发
   `denial_look_gpui::input::Backspace` / `Enter` 给当前聚焦字段（Enter 触发

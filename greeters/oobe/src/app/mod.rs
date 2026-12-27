@@ -160,6 +160,9 @@ pub struct Oobe {
     /// Set when a mouse press in the bottom gutter ends, so the click that
     /// finishes it is the keyboard's rather than a tap outside a sheet.
     pub osk_click_guard: bool,
+    /// Per [`Field`], whether a password is shown in clear; every password
+    /// starts masked and masks again when the step or network changes.
+    pub revealed: [bool; 7],
     /// The step's scroll view, so a field can be brought above the keyboard.
     pub step_scroll: ScrollHandle,
     /// Where each account field sits in the step's scroll view.
@@ -317,6 +320,7 @@ impl Oobe {
             release_focus: false,
             pending_osk_edge: None,
             osk_click_guard: false,
+            revealed: [false; 7],
             step_scroll,
             field_anchors,
             _subscriptions: subscriptions,
@@ -398,6 +402,37 @@ impl Oobe {
             Field::WifiPassword => return None,
         };
         self.field_anchors.get(ix)
+    }
+
+    /// Whether a password field is shown in clear rather than as dots.
+    pub fn revealed(&self, field: Field) -> bool {
+        self.revealed[field.index()]
+    }
+
+    /// Shows a password in clear, or covers it again. Only the field's own
+    /// text changes: focus and the keyboard stay where they are.
+    pub fn toggle_reveal(&mut self, field: Field, cx: &mut Context<Self>) {
+        if !field.secret() {
+            return;
+        }
+        let shown = !self.revealed(field);
+        self.revealed[field.index()] = shown;
+        let input = self.field_entity(field).clone();
+        input.update(cx, |input, cx| input.set_secret(!shown, cx));
+        cx.notify();
+    }
+
+    /// Covers every password again, for a new step or another network.
+    fn mask_passwords(&mut self, cx: &mut Context<Self>) {
+        if !self.revealed.iter().any(|shown| *shown) {
+            return;
+        }
+        self.revealed = [false; 7];
+        for field in Field::ALL.into_iter().filter(|field| field.secret()) {
+            let input = self.field_entity(field).clone();
+            input.update(cx, |input, cx| input.set_secret(true, cx));
+        }
+        cx.notify();
     }
 
     /// A field took focus: bring up the on-screen keyboard for it.
@@ -690,6 +725,7 @@ impl Oobe {
                 self.step_enter.slide(self.nav_dir, 34.0, 240, &self.look);
                 self.step_indicator.set(self.flow.at, Instant::now());
                 self.sheet.dismiss_now();
+                self.mask_passwords(cx);
                 if step == Step::Wifi {
                     self.wifi_enter = Instant::now();
                 }
@@ -828,6 +864,7 @@ impl Oobe {
         ] {
             field.update(cx, |input, cx| input.clear(cx));
         }
+        self.mask_passwords(cx);
     }
 
     /// Reads the Wi-Fi state in the background.
@@ -859,6 +896,12 @@ impl Oobe {
         }
         self.sheet.open(network, &self.look);
         self.wifi_password.update(cx, |input, cx| input.clear(cx));
+        // Another network starts covered, whatever the last one was.
+        if self.revealed[Field::WifiPassword.index()] {
+            self.revealed[Field::WifiPassword.index()] = false;
+            self.wifi_password
+                .update(cx, |input, cx| input.set_secret(true, cx));
+        }
         cx.notify();
     }
 

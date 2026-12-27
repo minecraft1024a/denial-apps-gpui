@@ -1485,29 +1485,38 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                 .into_any_element(),
         );
     } else {
-        let field =
-            |field: Field, label: &'static str, input: &gpui::Entity<TextInput>| -> Stateful<Div> {
-                let row = div()
-                    .id(label)
-                    .px(px(ROW_PAD))
-                    .py(px(10.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(solid(look.accent_text))
-                            .child(say(label).to_uppercase()),
-                    )
-                    .child(field_box(view, input.clone()));
-                if let Some(anchor) = view.field_anchor(field) {
-                    row.anchor_scroll(Some(anchor.clone()))
-                } else {
-                    row
-                }
-            };
+        let mut field = |field: Field,
+                         label: &'static str,
+                         hint: Option<&'static str>,
+                         input: &gpui::Entity<TextInput>|
+         -> Stateful<Div> {
+            let row = div()
+                .id(label)
+                .px(px(ROW_PAD))
+                .py(px(10.))
+                .flex()
+                .flex_col()
+                .gap(px(6.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(solid(look.accent_text))
+                        .child(say(label).to_uppercase()),
+                )
+                .child(field_box(view, field, input.clone(), cx))
+                .children(hint.map(|hint| {
+                    div()
+                        .text_size(px(12.))
+                        .text_color(solid(look.palette.secondary))
+                        .child(say(hint))
+                }));
+            if let Some(anchor) = view.field_anchor(field) {
+                row.anchor_scroll(Some(anchor.clone()))
+            } else {
+                row
+            }
+        };
         let username_hint = account.username_hint();
         let password_hint = account.password_hint();
         let root_hint = account.root_password_hint();
@@ -1515,8 +1524,18 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
             island(look)
                 .flex()
                 .flex_col()
-                .child(field(Field::Username, "Username", &view.username))
-                .child(field(Field::RealName, "Your name", &view.real_name))
+                .child(field(
+                    Field::Username,
+                    "Username",
+                    Some("You sign in with this, and it names your home folder."),
+                    &view.username,
+                ))
+                .child(field(
+                    Field::RealName,
+                    "Your name",
+                    Some("Optional. The name the sign-in screen and apps show."),
+                    &view.real_name,
+                ))
                 .children(username_hint.map(|fault| fault_box(look, fault)))
                 .into_any_element(),
         );
@@ -1524,8 +1543,13 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
             island(look)
                 .flex()
                 .flex_col()
-                .child(field(Field::Password, "Password", &view.password))
-                .child(field(Field::Again, "Repeat the password", &view.again))
+                .child(field(Field::Password, "Password", None, &view.password))
+                .child(field(
+                    Field::Again,
+                    "Repeat the password",
+                    None,
+                    &view.again,
+                ))
                 .children(password_hint.map(|fault| fault_box(look, fault)))
                 .into_any_element(),
         );
@@ -1575,11 +1599,13 @@ fn account_step(view: &Oobe, layout: Layout, cx: &mut Context<Oobe>) -> Vec<AnyE
                 .child(field(
                     Field::RootPassword,
                     "Root password",
+                    None,
                     &view.root_password,
                 ))
                 .child(field(
                     Field::RootAgain,
                     "Repeat root password",
+                    None,
                     &view.root_again,
                 ))
                 .children(root_hint.map(|fault| fault_box(look, fault)))
@@ -1653,27 +1679,73 @@ fn osk_gesture_bar(view: &Oobe, layout: Layout, now: std::time::Instant) -> Div 
         )
 }
 
-/// The shared text input in its box, as Settings draws one.
-fn field_box(view: &Oobe, input: gpui::Entity<TextInput>) -> Div {
+/// The shared text input in its box, as Settings draws one. A password
+/// field also carries a button that shows it in clear and covers it again,
+/// so a mistyped password can be looked at rather than retyped.
+fn field_box(
+    view: &Oobe,
+    field: Field,
+    input: gpui::Entity<TextInput>,
+    cx: &mut Context<Oobe>,
+) -> Div {
     let look = &view.look;
-    denial_look_gpui::input::press_anywhere(div(), &input)
+    let secret = field.secret();
+    let shown = view.revealed(field);
+    let hover = color(look.palette.foreground, 0.06);
+    let pressed = color(look.palette.foreground, PRESSED_FILL);
+    let mut body = div()
         .w_full()
         .flex_none()
         .min_w_0()
         .h(px(TOUCH))
         .flex()
         .items_center()
-        .px(px(11.))
+        .gap(px(6.))
+        .pl(px(11.))
         .rounded(control_radius(look))
         .bg(control_fill(look))
         .text_color(solid(look.palette.foreground))
         .child(
-            div()
+            denial_look_gpui::input::press_anywhere(div(), &input)
                 .flex_1()
                 .min_w_0()
+                .h_full()
+                .flex()
+                .items_center()
                 .text_color(solid(look.palette.foreground))
                 .child(input),
-        )
+        );
+    if secret {
+        body = body.child(
+            div()
+                .id(format!("reveal-{}", field.id()))
+                .size(px(TOUCH - 8.0))
+                .mr(px(4.))
+                .flex_none()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover))
+                .active(move |s| s.bg(pressed))
+                .on_click(
+                    cx.listener(move |view, _: &ClickEvent, _, cx| view.toggle_reveal(field, cx)),
+                )
+                .child(icon(
+                    if shown { Icon::EyeOff } else { Icon::Eye },
+                    px(ICON - 2.),
+                    solid(if shown {
+                        look.accent_text
+                    } else {
+                        look.palette.secondary
+                    }),
+                )),
+        );
+    } else {
+        body = body.pr(px(11.));
+    }
+    body
 }
 
 /// A labelled button inside an island; not live shows faint and does nothing.
@@ -1797,7 +1869,12 @@ fn sheet(
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(fill("Password for {name}", &[("name", &network.name)])),
         )
-        .child(field_box(view, view.wifi_password.clone()))
+        .child(field_box(
+            view,
+            Field::WifiPassword,
+            view.wifi_password.clone(),
+            cx,
+        ))
         .child(
             div()
                 .flex()
