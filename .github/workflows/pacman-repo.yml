@@ -30,6 +30,17 @@ jobs:
     container:
       image: ${{ matrix.image }}
     steps:
+      - name: Prepare container for checkout
+        run: |
+          # pacman's download sandbox needs Landlock/seccomp support that is
+          # not available in every container runtime.
+          if ! grep -q '^DisableSandbox' /etc/pacman.conf; then
+            sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+          fi
+          # actions/checkout needs git in the container to create a real
+          # repository (otherwise it falls back to a tarball without .git).
+          pacman -Syu --noconfirm --needed git
+
       - name: Checkout
         uses: actions/checkout@v4
         with:
@@ -37,11 +48,6 @@ jobs:
 
       - name: Prepare build user and pacman
         run: |
-          # pacman's download sandbox needs Landlock/seccomp support that is
-          # not available in every container runtime.
-          if ! grep -q '^DisableSandbox' /etc/pacman.conf; then
-            sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
-          fi
           # Arch Linux ARM's default makepkg.conf still uses .pkg.tar.xz;
           # force zstd so both architectures produce the same package format.
           if grep -q '^PKGEXT=' /etc/makepkg.conf; then
