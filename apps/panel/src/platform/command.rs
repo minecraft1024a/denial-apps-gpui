@@ -83,7 +83,12 @@ fn value_of(extension: &Extension, values: &Values, target: &str) -> Result<Stri
         Widget::Action { .. } => Err(format!(
             "{{value:{target}}} names an action, which has no value"
         )),
-        Widget::Toggle { .. } | Widget::Choice { .. } | Widget::Slider { .. } => {
+        Widget::Toggle { .. }
+        | Widget::Choice { .. }
+        | Widget::Slider { .. }
+        | Widget::Curve { .. }
+        | Widget::SliderList { .. }
+        | Widget::Text { .. } => {
             let value = values
                 .get(&extension.manifest.id, item)
                 .ok_or_else(|| format!("{{value:{target}}} has no value"))?;
@@ -219,5 +224,59 @@ mod tests {
             .unwrap_err()
             .contains("timed out")
         );
+    }
+
+    #[test]
+    fn expands_new_widget_values() {
+        let value = serde_json::json!({
+            "schema_version": 1,
+            "id": "org.example.new",
+            "name": "New",
+            "pages": [{
+                "id": "main",
+                "title": "Main",
+                "sections": [{
+                    "items": [
+                        {
+                            "id": "eq", "type": "curve", "title": "EQ",
+                            "min": -12, "max": 12, "step": 1,
+                            "points": [
+                                { "id": "a", "label": "A", "x": 100 },
+                                { "id": "b", "label": "B", "x": 1000 }
+                            ],
+                            "default": [0, 2]
+                        },
+                        {
+                            "id": "bands", "type": "slider-list", "title": "Bands",
+                            "rows": [
+                                { "id": "a", "title": "A", "min": 0, "max": 10, "default": 4 },
+                                { "id": "b", "title": "B", "min": 0, "max": 10, "default": 6 }
+                            ]
+                        },
+                        { "id": "name", "type": "text", "title": "Name", "default": "flat" },
+                        { "id": "go", "type": "action", "title": "Go",
+                          "command": { "program": "/bin/echo", "args": ["{value:eq}", "{value:bands}", "{value:name}"] } }
+                    ]
+                }]
+            }]
+        });
+        let extension = Extension {
+            manifest: parse_manifest(&serde_json::to_vec(&value).unwrap()).unwrap(),
+            root: PathBuf::from("/tmp/ext"),
+            source: super::super::extensions::Source::User,
+        };
+        let values = Values::default();
+        let item = extension.manifest.find_item("go").unwrap();
+        let Widget::Action {
+            command: Some(command),
+            ..
+        } = &item.widget
+        else {
+            panic!();
+        };
+        let (_, args) = expand_command(command, &extension, &values, "go").unwrap();
+        assert_eq!(args[0], "[0.0,2.0]");
+        assert_eq!(args[1], "{\"a\":4.0,\"b\":6.0}");
+        assert_eq!(args[2], "flat");
     }
 }

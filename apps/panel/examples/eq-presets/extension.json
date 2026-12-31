@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "id": "org.example.eq-presets",
+  "name": {
+    "en": "EQ Presets",
+    "zh-Hans": "均衡器预设"
+  },
+  "description": {
+    "en": "A dynamic example extension with a 10-band equalizer curve, slider list, text input and saved presets.",
+    "zh-Hans": "一个动态示例扩展，包含 10 段均衡器曲线、滑条列表、文本输入和已保存预设。"
+  },
+  "version": "1.0.0",
+  "icon": "audio",
+  "script": {
+    "engine": "quickjs",
+    "entry": "main.js"
+  }
+}

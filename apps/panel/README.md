@@ -21,7 +21,8 @@ JavaScript，通过 JSON 协议与面板通信。面板进程不内嵌 JS 运行
   [`docs/decisions/0011-panel-quickjs-helper.md`](../../docs/decisions/0011-panel-quickjs-helper.md)
   与 [`docs/decisions/0012-panel-package-manager-only.md`](../../docs/decisions/0012-panel-package-manager-only.md)、
   [`docs/decisions/0013-panel-i18n-and-control-motion.md`](../../docs/decisions/0013-panel-i18n-and-control-motion.md)、
-  [`docs/decisions/0014-panel-quickjs-only-scripts.md`](../../docs/decisions/0014-panel-quickjs-only-scripts.md)
+  [`docs/decisions/0014-panel-quickjs-only-scripts.md`](../../docs/decisions/0014-panel-quickjs-only-scripts.md)、
+  [`docs/decisions/0015-panel-curve-slider-list-text.md`](../../docs/decisions/0015-panel-curve-slider-list-text.md)
 
 ## 构建与运行
 
@@ -64,7 +65,8 @@ id，同 id 的用户副本会遮蔽系统扩展）；正式安装仍走包管�
 - `schema_version = 1`、`id`（反向域名、字母数字与 `._-`、不能含 `..`）、
   `name`，可选 `description`、`version`、`icon`（Denial 内置图标名）。
 - **本地化文本**：所有用户可见文本字段（扩展 `name` / `description`、页面 / 分组 /
-  条目的 `title` / `description`、选项 `label`、`info.value`、滑块 `unit`）既可以写
+  条目的 `title` / `description`、选项 `label`、`info.value`、滑块 / 曲线 / 滑条行
+  `unit`、曲线点 `label`、滑条行 `title` / `description`、`text.placeholder`）既可以写
   普通字符串，也可以写语言映射对象，例如
   `"title": { "en": "Volume", "zh-Hans": "音量" }`。语言标签大小写不敏感、最多 16 种，
   形如 `^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$`。解析顺序：当前语言（`en` / `zh-Hans`）
@@ -78,6 +80,14 @@ id，同 id 的用户副本会遮蔽系统扩展）；正式安装仍走包管�
   - `choice`：2–6 个 `options`（`value` / `label`）与 `default`；
   - `slider`：`min` / `max` / `default`，可选 `step`（默认 1）、`unit`；拖拽时手柄
     连续跟随指针，松手时把值吸附到 `step` 并保存（脚本看到的仍是 `step` 对齐的值）；
+  - `curve`：多段 EQ 曲线，`min` / `max` / `step` / `unit` / `points`（1–32 个
+    `{ id, label?, x }`，`x` 为 Hz，按对数刻度绘制）/ `default` 数字数组，可选
+    `showRows` 在曲线下方显示联动滑条；拖动按 `step` 吸附，值为数字数组；
+  - `slider-list`：1–32 行滑条显示在同一卡片，每行有唯一 `id`、`title`、`min` /
+    `max` / `step` / `default`，可选 `description` / `unit`；值为 `{ rowId: number }`
+    对象；
+  - `text`：单行文本输入，`default`（默认空串）、可选 `placeholder`、`maxLength`
+    （1–256，默认 256）；复用共享 `TextInput`，回车或失焦提交，值为字符串；
   - `action`：两种执行方式，二选一：
     - `command { program, args }`：`program` 必须是绝对路径且不含 `.` / `..`；
       直接执行、不经过 shell，超时由配置控制，退出码非 0 视为失败；参数支持
@@ -89,7 +99,9 @@ id，同 id 的用户副本会遮蔽系统扩展）；正式安装仍走包管�
 
 控件值只保存用户改过的项，写入
 `$XDG_CONFIG_HOME/denial-panel/values.json`（原子写入、0600），按扩展 id 与
-item id 索引；升级或重装扩展不会丢失值。未改动的项始终取 manifest 默认值。
+item id 索引；升级或重装扩展不会丢失值。未改动的项始终取 manifest 默认值；
+`curve` 存数字数组，`slider-list` 存行 id 到数字的对象，`text` 存字符串（回车或
+失焦时提交）。
 
 ## 脚本提供者（QuickJS helper）
 
@@ -227,7 +239,9 @@ JavaScript 只能通过全局 `panel` 对象访问宿主能力，没有隐式文
 
 完整可运行示例：[`examples/scripted-js/`](examples/scripted-js/)（QuickJS helper，
 演示 `panel.log`、`panel.readText("note.txt")`、`panel.run("/bin/echo", ...)` 与
-`bump` / `reset` / `echo` handler），附带 `PKGBUILD` 与 `debian/` 打包配方。
+`bump` / `reset` / `echo` handler）与 [`examples/eq-presets/`](examples/eq-presets/)
+（10 点 `curve`、10 行 `slider-list`、`text` 预设名、动作后动态 `describe` 刷新与
+`panel.storage` 持久化），都附带 `PKGBUILD` 与 `debian/` 打包配方。
 
 ## 扩展包（pacman `.pkg.tar.zst` / apt `.deb`）
 
@@ -305,8 +319,10 @@ Schema 唯一事实来源：[`config.schema.json`](config.schema.json)。优先�
 - 搜索匹配扩展名、页面标题 / 描述、分组标题与条目标题 / 描述；`Back` / `Escape`
   先结束搜索，再返回首页。
 - 页面控件：开关、分段选择、滑块（触摸 / 鼠标拖拽时由控件 claim，不带动页面
-  滚动；拖拽期间手柄全分辨率连续跟随，松手按 `step` 吸附保存）、动作按钮（后台
-  执行，底部 chip 显示进行中 / 完成 / 失败）与信息行。开关与分段选择使用
+  滚动；拖拽期间手柄全分辨率连续跟随，松手按 `step` 吸附保存）、多段曲线（对数
+  频率轴、网格、频点标签与选中值；可选联动滑条）、同一卡片内的多行滑条列表、
+  共享输入框单行文本（回车 / 失焦提交）、动作按钮（后台执行，底部 chip 显示
+  进行中 / 完成 / 失败）与信息行。开关与分段选择使用
   `denial_look_gpui::motion` 的 `eased` / `sprung` 弹簧，和 Denial Settings 的
   控件动效、滑块视觉常量保持一致。
 - 底部状态提示使用 `denial_look_gpui::motion::Notice`（淡入上浮、`motion::NOTICE`
@@ -324,7 +340,8 @@ Schema 唯一事实来源：[`config.schema.json`](config.schema.json)。优先�
 `denial-panel` 二进制本身不链接）。理由与许可见 [`docs/reuse.md`](../../docs/reuse.md)
 第 13 节、[ADR-0011](../../docs/decisions/0011-panel-quickjs-helper.md) 与
 [ADR-0012](../../docs/decisions/0012-panel-package-manager-only.md)、
-[ADR-0013](../../docs/decisions/0013-panel-i18n-and-control-motion.md)。没有修改 Denial
+[ADR-0013](../../docs/decisions/0013-panel-i18n-and-control-motion.md)、
+[ADR-0015](../../docs/decisions/0015-panel-curve-slider-list-text.md)。没有修改 Denial
 或 `denial-apps` 上游。
 
 ## 已知限制
@@ -334,7 +351,8 @@ Schema 唯一事实来源：[`config.schema.json`](config.schema.json)。优先�
   脚本提供者可以决定页面内容、动态 `info`、选项 / 滑块范围、动作与状态文字，并
   可写回控件值，但 UI 视觉与布局仍统一由面板绘制。扩展本地化只提供字段级语言映射，
   不提供翻译目录、插值或复数规则；动态值与动作消息需要脚本按 `language` 自行
-  本地化。
+  本地化。当前不提供 `number` 精确数值输入控件；需要时可在共享 `TextInput` 上
+  增加数字模式，不另造输入框。
 - 脚本只支持 QuickJS，并始终运行在独立的 `denial-panel-js` helper 中；面板进程
   不内嵌 JS 运行时，也不管理其它解释器依赖。脚本在每次 describe / action 时重新
   启动，没有常驻进程或跨调用内存状态；需要持久化时使用 `panel.storage` 或显式

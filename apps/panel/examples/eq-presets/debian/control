@@ -1,0 +1,13 @@
+Source: denial-panel-eq-presets
+Section: utils
+Priority: optional
+Maintainer: Example Maintainer <example@example.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+
+Package: denial-panel-eq-presets
+Architecture: all
+Depends: denial-panel
+Description: Equalizer curve and preset example extension for Denial Panel
+ A dynamic Denial Panel extension demonstrating the curve, slider-list and
+ text widgets with presets stored through panel.storage.

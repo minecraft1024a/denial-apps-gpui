@@ -120,6 +120,12 @@ mod tests {
         assert_eq!(manifest.id, "org.example.hello");
         assert!(manifest.find_page("main").is_some());
 
+        let eq_presets = include_bytes!("../examples/eq-presets/extension.json");
+        let manifest = platform::manifest::parse_manifest(eq_presets).unwrap();
+        assert_eq!(manifest.id, "org.example.eq-presets");
+        assert!(manifest.dynamic);
+        assert!(manifest.script.is_some());
+
         let scripted_js = include_bytes!("../examples/scripted-js/extension.json");
         let manifest = platform::manifest::parse_manifest(scripted_js).unwrap();
         assert_eq!(manifest.id, "org.example.scripted-js");

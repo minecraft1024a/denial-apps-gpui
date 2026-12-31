@@ -223,4 +223,80 @@ mod tests {
         assert!(warning.is_some());
         assert_eq!(std::fs::read(&path).unwrap(), b"not json");
     }
+
+    #[test]
+    fn new_widget_defaults_are_in_snapshot_and_roundtrip() {
+        let value = serde_json::json!({
+            "schema_version": 1,
+            "id": "org.example.advanced",
+            "name": "Advanced",
+            "pages": [{
+                "id": "main",
+                "title": "Main",
+                "sections": [{
+                    "items": [
+                        {
+                            "id": "eq",
+                            "type": "curve",
+                            "title": "EQ",
+                            "min": -12,
+                            "max": 12,
+                            "step": 1,
+                            "points": [
+                                { "id": "low", "label": "Low", "x": 100 },
+                                { "id": "high", "label": "High", "x": 1000 }
+                            ],
+                            "default": [0, 0]
+                        },
+                        {
+                            "id": "bands",
+                            "type": "slider-list",
+                            "title": "Bands",
+                            "rows": [
+                                { "id": "a", "title": "A", "min": 0, "max": 10, "default": 4 },
+                                { "id": "b", "title": "B", "min": 0, "max": 10, "default": 6 }
+                            ]
+                        },
+                        {
+                            "id": "name",
+                            "type": "text",
+                            "title": "Name",
+                            "maxLength": 8,
+                            "default": "flat"
+                        }
+                    ]
+                }]
+            }]
+        });
+        let manifest = parse_manifest(&serde_json::to_vec(&value).unwrap()).unwrap();
+        let mut values = Values::default();
+        let snapshot = values.snapshot(&manifest);
+        assert_eq!(snapshot["eq"], serde_json::json!([0.0, 0.0]));
+        assert_eq!(snapshot["bands"], serde_json::json!({"a": 4.0, "b": 6.0}));
+        assert_eq!(snapshot["name"], Value::from("flat"));
+
+        values.set(&manifest.id, "eq", serde_json::json!([3, -4]));
+        values.set(&manifest.id, "bands", serde_json::json!({"a": 8, "b": 2}));
+        values.set(&manifest.id, "name", Value::from("warm"));
+        let snapshot = values.snapshot(&manifest);
+        assert_eq!(snapshot["eq"], serde_json::json!([3.0, -4.0]));
+        assert_eq!(snapshot["bands"], serde_json::json!({"a": 8.0, "b": 2.0}));
+        assert_eq!(snapshot["name"], Value::from("warm"));
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("denial-panel/values.json");
+        values.save_to(&path).unwrap();
+        let (mut loaded, warning) = Values::load_from(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.snapshot(&manifest), snapshot);
+
+        // Corrupt or out-of-range values fall back to the widget defaults.
+        loaded.set(&manifest.id, "eq", serde_json::json!([0]));
+        loaded.set(&manifest.id, "bands", serde_json::json!({"a": 99}));
+        loaded.set(&manifest.id, "name", Value::from("x".repeat(20)));
+        let snapshot = loaded.snapshot(&manifest);
+        assert_eq!(snapshot["eq"], serde_json::json!([0.0, 0.0]));
+        assert_eq!(snapshot["bands"], serde_json::json!({"a": 4.0, "b": 6.0}));
+        assert_eq!(snapshot["name"], Value::from("xxxxxxxx"));
+    }
 }

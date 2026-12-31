@@ -21,6 +21,10 @@ pub const MAX_SECTIONS: usize = 32;
 pub const MAX_ITEMS_PER_SECTION: usize = 64;
 pub const MAX_ITEMS: usize = 512;
 pub const MAX_CHOICE_OPTIONS: usize = 6;
+pub const MAX_CURVE_POINTS: usize = 32;
+pub const MAX_LIST_ROWS: usize = 32;
+pub const MAX_TEXT_LENGTH: usize = 256;
+pub const MAX_PLACEHOLDER_BYTES: usize = 200;
 pub const MAX_ARGS: usize = 64;
 pub const MAX_ARG_BYTES: usize = 4096;
 const MAX_ID_BYTES: usize = 128;
@@ -93,6 +97,63 @@ pub enum Widget {
     Info {
         value: Localized,
     },
+    /// A gain curve over fixed frequency positions. When `show_rows` is set,
+    /// one slider per point is shown under the chart; the widget value is one
+    /// number per point shared by both views.
+    Curve {
+        min: f64,
+        max: f64,
+        step: f64,
+        unit: Option<Localized>,
+        points: Vec<CurvePoint>,
+        rows: Vec<CurveRow>,
+        show_rows: bool,
+        default: Vec<f64>,
+    },
+    /// A list of independent sliders shown in one card; the value is an
+    /// object mapping row id to number.
+    SliderList {
+        rows: Vec<SliderRow>,
+    },
+    /// A single-line text input; the value is a string, at most `max_length`
+    /// characters.
+    Text {
+        placeholder: Option<Localized>,
+        default: String,
+        max_length: usize,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurvePoint {
+    pub id: String,
+    pub label: Localized,
+    pub x: f64,
+}
+
+/// A slider row derived from one curve point when `showRows` is set.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CurveRow {
+    pub id: String,
+    pub title: Localized,
+    pub x: f64,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub unit: Option<Localized>,
+    pub default: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliderRow {
+    pub id: String,
+    pub title: Localized,
+    pub description: Option<Localized>,
+    pub min: f64,
+    pub max: f64,
+    pub step: f64,
+    pub unit: Option<Localized>,
+    pub default: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -199,13 +260,22 @@ impl Manifest {
 }
 
 impl Item {
-    /// The value a toggle, choice or slider has before the user changes it.
-    /// Info and action items have no stored value.
+    /// The value a toggle, choice, slider, curve, slider-list or text has
+    /// before the user changes it. Info and action items have no stored value.
     pub fn default_value(&self) -> Option<Value> {
         match &self.widget {
             Widget::Toggle { default } => Some(Value::Bool(*default)),
             Widget::Choice { default, .. } => Some(Value::String(default.clone())),
             Widget::Slider { default, .. } => Some(Value::from(*default)),
+            Widget::Curve { default, .. } => Some(Value::Array(
+                default.iter().map(|value| Value::from(*value)).collect(),
+            )),
+            Widget::SliderList { rows } => Some(Value::Object(
+                rows.iter()
+                    .map(|row| (row.id.clone(), Value::from(row.default)))
+                    .collect(),
+            )),
+            Widget::Text { default, .. } => Some(Value::String(default.clone())),
             Widget::Action { .. } | Widget::Info { .. } => None,
         }
     }
@@ -223,6 +293,69 @@ impl Item {
                 .as_f64()
                 .filter(|number| number.is_finite() && (*min..=*max).contains(number))
                 .map(Value::from),
+            Widget::Curve {
+                min,
+                max,
+                step,
+                points,
+                rows,
+                ..
+            } => {
+                let array = value.as_array()?;
+                let expected = curve_len(points, rows);
+                if array.len() != expected {
+                    return None;
+                }
+                let mut coerced = Vec::with_capacity(expected);
+                for (index, item) in array.iter().enumerate() {
+                    let number = item.as_f64().filter(|number| number.is_finite())?;
+                    let (low, high, step) = match rows.get(index) {
+                        Some(row) => (row.min, row.max, row.step),
+                        None => (*min, *max, *step),
+                    };
+                    if number < low || number > high {
+                        return None;
+                    }
+                    let snapped = snap(number, low, high, step);
+                    coerced.push(Value::from(snapped));
+                }
+                Some(Value::Array(coerced))
+            }
+            Widget::SliderList { rows } => {
+                let object = value.as_object()?;
+                if object
+                    .keys()
+                    .any(|key| !rows.iter().any(|row| row.id == *key))
+                {
+                    return None;
+                }
+                let mut coerced = serde_json::Map::with_capacity(rows.len());
+                for row in rows {
+                    let number = match object.get(&row.id) {
+                        Some(item) => {
+                            let number = item.as_f64().filter(|number| number.is_finite())?;
+                            if number < row.min || number > row.max {
+                                return None;
+                            }
+                            number
+                        }
+                        None => row.default,
+                    };
+                    coerced.insert(
+                        row.id.clone(),
+                        Value::from(snap(number, row.min, row.max, row.step)),
+                    );
+                }
+                Some(Value::Object(coerced))
+            }
+            Widget::Text { max_length, .. } => value.as_str().map(|text| {
+                Value::String(
+                    text.chars()
+                        .filter(|character| !character.is_control())
+                        .take(*max_length)
+                        .collect(),
+                )
+            }),
             Widget::Action { .. } | Widget::Info { .. } => None,
         }
     }
@@ -233,20 +366,56 @@ impl Item {
             Widget::Info { value } => Some(value.resolve(language).to_owned()),
             Widget::Toggle { .. } => value.as_bool().map(|on| on.to_string()),
             Widget::Choice { .. } => value.as_str().map(str::to_owned),
-            Widget::Slider { unit, .. } => value.as_f64().map(|number| {
-                let shown = format_number(number);
-                match unit.as_ref().map(|unit| unit.resolve(language)) {
-                    Some("%") => format!("{shown}%"),
-                    Some(unit) if !unit.is_empty() => format!("{shown} {unit}"),
-                    _ => shown,
-                }
-            }),
+            Widget::Slider { unit, .. } => value
+                .as_f64()
+                .map(|number| format_value(number, unit.as_ref(), language)),
+            Widget::Curve { .. } | Widget::SliderList { .. } => {
+                Some(serde_json::to_string(value).unwrap_or_default())
+            }
+            Widget::Text { .. } => value.as_str().map(str::to_owned),
             Widget::Action { .. } => None,
         }
     }
 }
 
-fn format_number(number: f64) -> String {
+/// How many numbers a curve value holds: one per row when rows are named,
+/// otherwise one per point.
+pub(crate) fn curve_len(points: &[CurvePoint], rows: &[CurveRow]) -> usize {
+    if rows.is_empty() {
+        points.len()
+    } else {
+        rows.len()
+    }
+}
+
+/// Clamps `number` into `min..=max` and snaps it to a multiple of `step`
+/// counted from `min`, the same rule the slider uses.
+pub(crate) fn snap(number: f64, min: f64, max: f64, step: f64) -> f64 {
+    if !number.is_finite() {
+        return min;
+    }
+    let clamped = number.clamp(min, max);
+    if !step.is_finite() || step <= 0.0 {
+        return clamped;
+    }
+    let snapped = min + ((clamped - min) / step).round() * step;
+    if !snapped.is_finite() {
+        return clamped;
+    }
+    snapped.clamp(min, max)
+}
+
+/// Formats a slider or row number for display: the number, then its unit.
+pub(crate) fn format_value(number: f64, unit: Option<&Localized>, language: Language) -> String {
+    let shown = format_number(number);
+    match unit.map(|unit| unit.resolve(language)) {
+        Some("%") => format!("{shown}%"),
+        Some(unit) if !unit.is_empty() => format!("{shown} {unit}"),
+        _ => shown,
+    }
+}
+
+pub(crate) fn format_number(number: f64) -> String {
     if number.is_finite() && number.fract() == 0.0 && number.abs() < 1e15 {
         format!("{}", number as i64)
     } else {
@@ -557,9 +726,12 @@ fn parse_item(value: &Value, context: &str) -> Result<Item, String> {
                 .map_err(|error| format!("{context}: {error}"))?;
             Widget::Info { value }
         }
+        "curve" => parse_curve(object, context)?,
+        "slider-list" => parse_slider_list(object, context)?,
+        "text" => parse_text(object, context)?,
         other => {
             return Err(format!(
-                "{context}: unknown item type {other:?} (expected toggle, choice, slider, action or info)"
+                "{context}: unknown item type {other:?} (expected toggle, choice, slider, action, info, curve, slider-list or text)"
             ));
         }
     };
@@ -569,6 +741,263 @@ fn parse_item(value: &Value, context: &str) -> Result<Item, String> {
         description,
         widget,
     })
+}
+
+fn parse_curve(object: &serde_json::Map<String, Value>, context: &str) -> Result<Widget, String> {
+    let min = required_f64(object, "min", context)?;
+    let max = required_f64(object, "max", context)?;
+    if !min.is_finite() || !max.is_finite() || min >= max {
+        return Err(format!("{context}: curve min must be below max"));
+    }
+    let step = optional_positive_step(object, context, "curve")?;
+    let unit = optional_localized(object, "unit", MAX_UNIT_BYTES)
+        .map_err(|error| format!("{context}: {error}"))?;
+    let points_value = object
+        .get("points")
+        .ok_or_else(|| format!("{context}: curve points are required"))?;
+    let points_array = points_value
+        .as_array()
+        .ok_or_else(|| format!("{context}: curve points must be an array"))?;
+    if points_array.is_empty() || points_array.len() > MAX_CURVE_POINTS {
+        return Err(format!(
+            "{context}: curve points must hold 1 to {MAX_CURVE_POINTS} entries"
+        ));
+    }
+    let mut points = Vec::with_capacity(points_array.len());
+    let mut point_ids = std::collections::HashSet::new();
+    for (index, point_value) in points_array.iter().enumerate() {
+        let point_context = format!("{context}.points[{index}]");
+        let point_map = as_object(point_value, &point_context)?;
+        let id = required_string(point_map, "id", MAX_ID_BYTES)
+            .map_err(|error| format!("{point_context}: {error}"))?;
+        validate_row_id(&id).map_err(|error| format!("{point_context}: {error}"))?;
+        if !point_ids.insert(id.clone()) {
+            return Err(format!("{context}: duplicate curve point id {id:?}"));
+        }
+        let label = match point_map.get("label") {
+            Some(_) => required_localized(point_map, "label", MAX_TITLE_BYTES)
+                .map_err(|error| format!("{point_context}: {error}"))?,
+            None => Localized::plain(id.clone()),
+        };
+        let x = required_f64(point_map, "x", &point_context)?;
+        if !x.is_finite() || x <= 0.0 {
+            return Err(format!(
+                "{point_context}: x must be a positive frequency in Hz"
+            ));
+        }
+        points.push(CurvePoint { id, label, x });
+    }
+    let show_rows = match object.get("showRows") {
+        None => false,
+        Some(value) => value
+            .as_bool()
+            .ok_or_else(|| format!("{context}: curve showRows must be a boolean"))?,
+    };
+    let default_array = object
+        .get("default")
+        .ok_or_else(|| format!("{context}: curve default is required"))?
+        .as_array()
+        .ok_or_else(|| format!("{context}: curve default must be an array of numbers"))?;
+    if default_array.len() != points.len() {
+        return Err(format!(
+            "{context}: curve default must hold {} numbers",
+            points.len()
+        ));
+    }
+    let mut defaults = Vec::with_capacity(points.len());
+    for (index, item) in default_array.iter().enumerate() {
+        let number = item
+            .as_f64()
+            .filter(|number| number.is_finite())
+            .ok_or_else(|| format!("{context}: curve default[{index}] must be a number"))?;
+        if !(min..=max).contains(&number) {
+            return Err(format!(
+                "{context}: curve default[{index}] is outside min..=max"
+            ));
+        }
+        defaults.push(snap(number, min, max, step));
+    }
+    // Keep points ordered by frequency so the curve reads left to right; each
+    // default value moves with its point.
+    let mut paired: Vec<(CurvePoint, f64)> = points.into_iter().zip(defaults).collect();
+    paired.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
+    let (points, defaults): (Vec<CurvePoint>, Vec<f64>) = paired.into_iter().unzip();
+    let rows = if show_rows {
+        points
+            .iter()
+            .enumerate()
+            .map(|(index, point)| CurveRow {
+                id: point.id.clone(),
+                title: point.label.clone(),
+                x: point.x,
+                min,
+                max,
+                step,
+                unit: unit.clone(),
+                default: defaults[index],
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(Widget::Curve {
+        min,
+        max,
+        step,
+        unit,
+        points,
+        rows,
+        show_rows,
+        default: defaults,
+    })
+}
+
+fn parse_slider_list(
+    object: &serde_json::Map<String, Value>,
+    context: &str,
+) -> Result<Widget, String> {
+    let rows_value = object
+        .get("rows")
+        .ok_or_else(|| format!("{context}: slider-list rows are required"))?;
+    let rows_array = rows_value
+        .as_array()
+        .ok_or_else(|| format!("{context}: slider-list rows must be an array"))?;
+    if rows_array.is_empty() || rows_array.len() > MAX_LIST_ROWS {
+        return Err(format!(
+            "{context}: slider-list rows must hold 1 to {MAX_LIST_ROWS} entries"
+        ));
+    }
+    let mut rows = Vec::with_capacity(rows_array.len());
+    let mut seen = std::collections::HashSet::new();
+    for (index, row_value) in rows_array.iter().enumerate() {
+        let row = parse_slider_row(row_value, &format!("{context}.rows[{index}]"))?;
+        if !seen.insert(row.id.clone()) {
+            return Err(format!(
+                "{context}: duplicate slider-list row id {:?}",
+                row.id
+            ));
+        }
+        rows.push(SliderRow {
+            id: row.id,
+            title: row.title,
+            description: row.description,
+            min: row.min,
+            max: row.max,
+            step: row.step,
+            unit: row.unit,
+            default: row.default,
+        });
+    }
+    Ok(Widget::SliderList { rows })
+}
+
+/// One slider row shared by `slider-list` rows and optional `curve` rows.
+struct ParsedRow {
+    id: String,
+    title: Localized,
+    description: Option<Localized>,
+    min: f64,
+    max: f64,
+    step: f64,
+    unit: Option<Localized>,
+    default: f64,
+}
+
+fn parse_slider_row(value: &Value, context: &str) -> Result<ParsedRow, String> {
+    let map = as_object(value, context)?;
+    let id =
+        required_string(map, "id", MAX_ID_BYTES).map_err(|error| format!("{context}: {error}"))?;
+    validate_row_id(&id).map_err(|error| format!("{context}: {error}"))?;
+    let title = required_localized(map, "title", MAX_TITLE_BYTES)
+        .map_err(|error| format!("{context}: {error}"))?;
+    let description = optional_localized(map, "description", MAX_TEXT_BYTES)
+        .map_err(|error| format!("{context}: {error}"))?;
+    let min = required_f64(map, "min", context)?;
+    let max = required_f64(map, "max", context)?;
+    if !min.is_finite() || !max.is_finite() || min >= max {
+        return Err(format!("{context}: row min must be below max"));
+    }
+    let step = optional_positive_step(map, context, "row")?;
+    if (max - min) / step > 100_000.0 {
+        return Err(format!("{context}: row has too many steps"));
+    }
+    let default = required_f64(map, "default", context)?;
+    if !(min..=max).contains(&default) {
+        return Err(format!("{context}: row default is outside min..=max"));
+    }
+    let unit = optional_localized(map, "unit", MAX_UNIT_BYTES)
+        .map_err(|error| format!("{context}: {error}"))?;
+    Ok(ParsedRow {
+        id,
+        title,
+        description,
+        min,
+        max,
+        step,
+        unit,
+        default: snap(default, min, max, step),
+    })
+}
+
+fn parse_text(object: &serde_json::Map<String, Value>, context: &str) -> Result<Widget, String> {
+    let default = match object.get("default") {
+        None | Some(Value::Null) => String::new(),
+        Some(value) => value
+            .as_str()
+            .ok_or_else(|| format!("{context}: text default must be a string"))?
+            .to_owned(),
+    };
+    let max_length = match object.get("maxLength") {
+        None => MAX_TEXT_LENGTH,
+        Some(value) => {
+            let number = value
+                .as_u64()
+                .filter(|number| (1..=MAX_TEXT_LENGTH as u64).contains(number))
+                .ok_or_else(|| {
+                    format!(
+                        "{context}: text maxLength must be an integer between 1 and {MAX_TEXT_LENGTH}"
+                    )
+                })?;
+            number as usize
+        }
+    };
+    if default.chars().count() > max_length {
+        return Err(format!(
+            "{context}: text default is longer than maxLength {max_length}"
+        ));
+    }
+    if default.chars().any(char::is_control) {
+        return Err(format!(
+            "{context}: text default must not contain control characters"
+        ));
+    }
+    let placeholder = optional_localized(object, "placeholder", MAX_PLACEHOLDER_BYTES)
+        .map_err(|error| format!("{context}: {error}"))?;
+    Ok(Widget::Text {
+        placeholder,
+        default,
+        max_length,
+    })
+}
+
+fn optional_positive_step(
+    object: &serde_json::Map<String, Value>,
+    context: &str,
+    what: &str,
+) -> Result<f64, String> {
+    match object.get("step") {
+        None => Ok(1.0),
+        Some(value) => value
+            .as_f64()
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .ok_or_else(|| format!("{context}: {what} step must be a positive number")),
+    }
+}
+
+/// Row and point ids use the item id syntax but cannot name object keys that
+/// are not plain row ids.
+fn validate_row_id(id: &str) -> Result<(), String> {
+    validate_item_id(id)
 }
 
 fn parse_script(value: &Value, context: &str) -> Result<ScriptProvider, String> {
@@ -1130,5 +1559,194 @@ mod tests {
         let mode = manifest.find_item("mode").unwrap();
         assert_eq!(mode.coerce_value(&Value::from("b")), Some(Value::from("b")));
         assert_eq!(mode.coerce_value(&Value::from("c")), None);
+    }
+
+    fn advanced() -> Value {
+        serde_json::json!({
+            "schema_version": 1,
+            "id": "org.example.advanced",
+            "name": "Advanced",
+            "pages": [{
+                "id": "main",
+                "title": "Main",
+                "sections": [{
+                    "items": [
+                        {
+                            "id": "eq",
+                            "type": "curve",
+                            "title": "EQ",
+                            "min": -12,
+                            "max": 12,
+                            "step": 1,
+                            "unit": "dB",
+                            "showRows": true,
+                            "points": [
+                                { "id": "high", "label": "High", "x": 4000 },
+                                { "id": "low", "label": "Low", "x": 100 },
+                                { "id": "mid", "label": "Mid", "x": 1000 }
+                            ],
+                            "default": [3, 1, -2]
+                        },
+                        {
+                            "id": "bands",
+                            "type": "slider-list",
+                            "title": "Bands",
+                            "rows": [
+                                { "id": "a", "title": "A", "min": 0, "max": 10, "step": 2, "default": 4 },
+                                { "id": "b", "title": "B", "min": -5, "max": 5, "step": 1, "default": 0, "unit": "dB" }
+                            ]
+                        },
+                        {
+                            "id": "name",
+                            "type": "text",
+                            "title": "Name",
+                            "placeholder": { "en": "Type here", "zh-Hans": "在这里输入" },
+                            "maxLength": 5,
+                            "default": "abc"
+                        }
+                    ]
+                }]
+            }]
+        })
+    }
+
+    #[test]
+    fn parses_curve_slider_list_and_text_widgets() {
+        let manifest = parse_manifest(&serde_json::to_vec(&advanced()).unwrap()).unwrap();
+        let curve = manifest.find_item("eq").unwrap();
+        let Widget::Curve {
+            points,
+            rows,
+            show_rows,
+            default,
+            ..
+        } = &curve.widget
+        else {
+            panic!("expected curve");
+        };
+        assert!(show_rows);
+        assert_eq!(rows.len(), 3);
+        // Points are sorted by frequency and defaults move with them.
+        assert_eq!(points[0].id, "low");
+        assert_eq!(points[1].id, "mid");
+        assert_eq!(points[2].id, "high");
+        assert_eq!(default, &vec![1.0, -2.0, 3.0]);
+        assert_eq!(rows[0].id, "low");
+        assert_eq!(rows[0].default, 1.0);
+        assert_eq!(
+            curve.default_value(),
+            Some(serde_json::json!([1.0, -2.0, 3.0]))
+        );
+
+        let bands = manifest.find_item("bands").unwrap();
+        assert_eq!(
+            bands.default_value(),
+            Some(serde_json::json!({"a": 4.0, "b": 0.0}))
+        );
+        assert_eq!(
+            bands.coerce_value(&serde_json::json!({"a": 4.9})),
+            Some(serde_json::json!({"a": 4.0, "b": 0.0}))
+        );
+        assert_eq!(
+            bands.coerce_value(&serde_json::json!({"a": 6.9, "b": -2})),
+            Some(serde_json::json!({"a": 6.0, "b": -2.0}))
+        );
+        assert_eq!(bands.coerce_value(&serde_json::json!({"a": 11})), None);
+        assert_eq!(bands.coerce_value(&serde_json::json!({"c": 1})), None);
+        assert_eq!(bands.coerce_value(&serde_json::json!({"a": "4"})), None);
+        assert_eq!(bands.coerce_value(&serde_json::json!([1, 2])), None);
+
+        let name = manifest.find_item("name").unwrap();
+        assert_eq!(name.default_value(), Some(Value::from("abc")));
+        assert_eq!(
+            name.coerce_value(&Value::from("hello world")),
+            Some(Value::from("hello"))
+        );
+        assert_eq!(
+            name.coerce_value(&Value::from("a\u{1}b")),
+            Some(Value::from("ab"))
+        );
+        assert_eq!(name.coerce_value(&Value::from("")), Some(Value::from("")));
+        assert_eq!(name.coerce_value(&Value::from(4)), None);
+        let Widget::Text {
+            placeholder,
+            max_length,
+            ..
+        } = &name.widget
+        else {
+            panic!("expected text");
+        };
+        assert_eq!(*max_length, 5);
+        assert_eq!(
+            placeholder.as_ref().unwrap().resolve(Language::Chinese),
+            "在这里输入"
+        );
+
+        // Curve values must have the right length, be numbers, and be in range.
+        assert_eq!(
+            curve.coerce_value(&serde_json::json!([2.6, -2, 3])),
+            Some(serde_json::json!([3.0, -2.0, 3.0]))
+        );
+        assert_eq!(curve.coerce_value(&serde_json::json!([0, 0])), None);
+        assert_eq!(curve.coerce_value(&serde_json::json!([0, 0, 0, 0])), None);
+        assert_eq!(curve.coerce_value(&serde_json::json!([0, 0, 13])), None);
+        assert_eq!(curve.coerce_value(&serde_json::json!([0, "x", 0])), None);
+        assert_eq!(curve.coerce_value(&serde_json::json!({"a": 1})), None);
+    }
+
+    #[test]
+    fn rejects_invalid_curve_slider_list_and_text_manifests() {
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][0]["points"][0]["x"] = Value::from(0);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][0]["default"] = serde_json::json!([0, 0]);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][0]["default"] = serde_json::json!([0, 0, 99]);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][0]["points"] =
+            Value::Array((0..=MAX_CURVE_POINTS).map(|index| {
+                serde_json::json!({ "id": format!("p{index}"), "label": "P", "x": 100 + index as i64 })
+            }).collect());
+        value["pages"][0]["sections"][0]["items"][0]["default"] =
+            Value::Array((0..=MAX_CURVE_POINTS).map(|_| Value::from(0)).collect());
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][1]["rows"] = serde_json::json!([]);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][1]["rows"][1]["id"] = Value::from("a");
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][1]["rows"][0]["min"] = Value::from(20);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][1]["rows"][0]["step"] = Value::from(0);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][2]["maxLength"] = Value::from(257);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][2]["maxLength"] = Value::from(0);
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][2]["default"] = Value::from("too long");
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+
+        let mut value = advanced();
+        value["pages"][0]["sections"][0]["items"][2]["default"] = Value::from("a\u{1}b");
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
     }
 }

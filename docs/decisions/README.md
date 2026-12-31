@@ -96,3 +96,9 @@
   `panel.storage`、`panel.getenv`、`panel.paths`、`panel.readFile` / `writeFile`、
   `console.*` 与脚本日志转发 / 落盘（0600，256 KiB 轮转）；`action.command` 保持
   直接执行绝对路径程序、不经 shell。
+- `0015-panel-curve-slider-list-text.md`：已决定，见
+  [0015-panel-curve-slider-list-text.md](0015-panel-curve-slider-list-text.md)
+  ——在 `schema_version = 1` 下新增 `curve`（多段对数频率曲线，可选
+  `showRows` 联动滑条）、`slider-list`（同一卡片内的多行数值滑条）与 `text`
+  （复用共享 `TextInput` 的单行文本）；值进入现有 `values` 存储与脚本协议，
+  动作写回继续校验并在成功后刷新动态 `describe`。

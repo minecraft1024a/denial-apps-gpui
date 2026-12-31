@@ -4,6 +4,7 @@ mod parts;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use denial_look::mobile::bottom_inset;
@@ -89,7 +90,7 @@ impl Keyboard {
 }
 
 pub struct Panel {
-    pub(super) look: Look,
+    pub(super) look: Rc<Look>,
     pub(super) font: Font,
     pub(super) focus_handle: FocusHandle,
     pub(super) config: Config,
@@ -109,6 +110,19 @@ pub struct Panel {
     pub(super) scrolls: HashMap<String, ScrollHandle>,
     pub(super) sliding: Option<ElementId>,
     pub(super) sliding_level: Option<f32>,
+    /// Per-row drag state for slider-list and curve rows, keyed by item id
+    /// and row index; the row follows the pointer at full resolution until
+    /// release snaps it to the row's step.
+    pub(super) row_drag: Option<(ElementId, usize, f32)>,
+    /// Curve drag state: item id, point or row index and the dragged value.
+    pub(super) curve_drag: Option<(ElementId, usize, f64)>,
+    /// The point or row a curve shows as selected (last touched).
+    pub(super) curve_selected: Option<(String, usize)>,
+    /// One shared text input entity per text item.
+    pub(super) fields: HashMap<(String, String), TextField>,
+    /// Text field that held focus on the previous frame, so leaving it can
+    /// commit the typed value (persist and refresh dynamic pages).
+    pub(super) focused_field: Option<(String, String)>,
     pub(super) language: Language,
     pub(super) notice: Notice<Status>,
     pub(super) notice_seq: u64,
@@ -125,6 +139,13 @@ impl Focusable for Panel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
     }
+}
+
+/// A text widget's input entity and the value it last synced with the store.
+pub(super) struct TextField {
+    pub input: Entity<TextInput>,
+    pub synced: String,
+    pub max_length: usize,
 }
 
 impl Panel {
@@ -170,7 +191,7 @@ impl Panel {
         }));
         let motion = look.tween(0);
         let mut panel = Self {
-            look,
+            look: Rc::new(look),
             font,
             focus_handle: cx.focus_handle(),
             config,
@@ -190,6 +211,11 @@ impl Panel {
             scrolls: HashMap::new(),
             sliding: None,
             sliding_level: None,
+            row_drag: None,
+            curve_drag: None,
+            curve_selected: None,
+            fields: HashMap::new(),
+            focused_field: None,
             language: crate::words::language(),
             notice: Notice::default(),
             notice_seq: 0,
@@ -251,7 +277,7 @@ impl Panel {
             input.set_placeholder(tr("Search extensions"), cx);
         });
         window.set_window_title(tr("Panel"));
-        self.look = look;
+        self.look = Rc::new(look);
         self.language = crate::words::language();
         if self.language != previous {
             self.rebuild_search(cx);
@@ -621,6 +647,87 @@ impl Panel {
         cx.notify();
     }
 
+    /// Stores one row's value of a `slider-list` (or a curve's rows): the
+    /// object is merged into the stored value so other rows keep their
+    /// values. `done` commits, persists and refreshes dynamic pages.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn set_row_value(
+        &mut self,
+        extension: &str,
+        item: &Item,
+        row: &str,
+        value: f64,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.values.get(extension, item);
+        let mut object = current
+            .and_then(|value| match value {
+                serde_json::Value::Object(map) => Some(map),
+                _ => None,
+            })
+            .unwrap_or_default();
+        object.insert(row.to_owned(), serde_json::Value::from(value));
+        self.values
+            .set(extension, &item.id, serde_json::Value::Object(object));
+        if done {
+            self.persist_values(cx);
+            self.refresh_script_after_change(extension, cx);
+        }
+        cx.notify();
+    }
+
+    /// Stores one entry of a curve's number list, or the whole list.
+    pub(super) fn set_curve_entry(
+        &mut self,
+        extension: &str,
+        item: &Item,
+        index: usize,
+        value: f64,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let mut values: Vec<serde_json::Value> = self
+            .values
+            .get(extension, item)
+            .and_then(|value| match value {
+                serde_json::Value::Array(values) => Some(values),
+                _ => None,
+            })
+            .unwrap_or_default();
+        if index >= values.len() {
+            return;
+        }
+        values[index] = serde_json::Value::from(value);
+        self.values
+            .set(extension, &item.id, serde_json::Value::Array(values));
+        if done {
+            self.persist_values(cx);
+            self.refresh_script_after_change(extension, cx);
+        }
+        cx.notify();
+    }
+
+    /// Stores a `text` value as typed. Only commits, persists and refreshes
+    /// the script on blur/enter (`done`), so dragging a slider in the same
+    /// dynamic page does not re-describe on every key.
+    pub(super) fn set_text(
+        &mut self,
+        extension: &str,
+        item: &str,
+        value: String,
+        done: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.values
+            .set(extension, item, serde_json::Value::String(value));
+        if done {
+            self.persist_values(cx);
+            self.refresh_script_after_change(extension, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn run_action(&mut self, extension: &str, item: &str, cx: &mut Context<Self>) {
         if self.running_action.is_some() {
             self.set_status(tr("An action is already running"), true, cx);
@@ -775,6 +882,7 @@ impl Render for Panel {
             .bg(backing(&self.look))
             .font(self.font.clone())
             .text_color(solid(self.look.palette.foreground));
+        self.prepare_text_fields(window, cx);
         let content: AnyElement = if self.wide {
             self.wide_layout(width, now, cx).into_any_element()
         } else {

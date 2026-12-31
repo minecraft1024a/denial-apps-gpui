@@ -147,7 +147,10 @@
             "choice",
             "slider",
             "action",
-            "info"
+            "info",
+            "curve",
+            "slider-list",
+            "text"
           ]
         },
         "default": {},
@@ -186,6 +189,37 @@
         },
         "unit": {
           "$ref": "#/$defs/localizedUnit"
+        },
+        "points": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/curvePoint"
+          },
+          "description": "Fixed frequency points for a curve, sorted by x when parsed."
+        },
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/sliderRow"
+          },
+          "description": "Slider rows of a slider-list; each row has a unique id and its own range."
+        },
+        "showRows": {
+          "type": "boolean",
+          "description": "When true, a curve also shows one slider per point under the chart."
+        },
+        "placeholder": {
+          "$ref": "#/$defs/localizedPlaceholder"
+        },
+        "maxLength": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256,
+          "description": "Maximum number of characters accepted by a text widget."
         },
         "command": {
           "type": "object",
@@ -319,6 +353,72 @@
               }
             }
           }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "curve"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "min",
+              "max",
+              "points",
+              "default"
+            ],
+            "properties": {
+              "default": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": 32,
+                "items": {
+                  "type": "number"
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "slider-list"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "rows"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "text"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "string",
+                "maxLength": 256
+              },
+              "placeholder": {
+                "$ref": "#/$defs/localizedPlaceholder"
+              },
+              "maxLength": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 256
+              }
+            }
+          }
         }
       ]
     },
@@ -411,6 +511,87 @@
           }
         }
       ]
+    },
+    "localizedPlaceholder": {
+      "description": "Optional placeholder text: a plain string, or an object mapping language tags such as en, zh-Hans or zh-CN to text. The panel picks the current language, its base language, English, or the first entry, in that order.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 200
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      ]
+    },
+    "curvePoint": {
+      "type": "object",
+      "required": [
+        "id",
+        "x"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "label": {
+          "$ref": "#/$defs/localizedTitle"
+        },
+        "x": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Frequency in Hz; points are drawn on a logarithmic x axis."
+        }
+      },
+      "additionalProperties": false
+    },
+    "sliderRow": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "min",
+        "max",
+        "default"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/localizedTitle"
+        },
+        "description": {
+          "$ref": "#/$defs/localizedText"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "unit": {
+          "$ref": "#/$defs/localizedUnit"
+        },
+        "default": {
+          "type": "number"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "allOf": [

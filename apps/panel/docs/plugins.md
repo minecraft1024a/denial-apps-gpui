@@ -190,13 +190,17 @@ XDG_CACHE_HOME="$tmp/cache" \
 - `extension.json` 最大 1 MiB。
 - 最多 64 页；每页最多 32 个分组；每个分组最多 64 项；整份扩展最多 512 项。
 - 页面 `id` 在扩展内唯一；条目 `id` 在整个扩展内唯一（跨页面也不能重复）。
-- 所有 `id`（页面、条目、选项 `value`、`handler`）使用与扩展 `id` 相同的字符集，
-  首字符为字母或数字，最长 128 字节（选项 `value` 最长 128 字节）。
+- 所有 `id`（页面、条目、选项 `value`、`handler`、curve 点、slider-list 行）使用
+  与扩展 `id` 相同的字符集，首字符为字母或数字，最长 128 字节（选项 `value` 最长
+  128 字节）。curve 点与 slider-list 行的 `id` 分别在自己的控件内唯一。
 - 必填文本不能为空；可选的 `description` 可以省略（空字符串视作未提供）。所有
   文本不能包含控制字符；长度按 UTF-8 字节计算。不同字段上限：标题 / 分组标题 /
-  选项标签 200 字节，说明 / `info.value` 1000 字节，滑块 `unit` 24 字节。
-- 数字必须是有限值且绝对值不超过 `1e12`；滑块 `min < max`，`step > 0` 且
-  `(max - min) / step <= 100000`，默认值必须在范围内。
+  选项标签 200 字节，说明 / `info.value` 1000 字节，滑块 / 曲线 / 行 `unit` 24 字节，
+  `text.placeholder` 200 字节。
+- 数字必须是有限值且绝对值不超过 `1e12`；滑块 / 曲线 / 滑条行的 `min < max`，
+  `step > 0` 且 `(max - min) / step <= 100000`，默认值必须在范围内。curve 的 `x`
+  必须是正数频率（Hz）；`default` 数字数组长度必须等于点数。`slider-list` 最多 32
+  行，`curve` 最多 32 个点，`text.maxLength` 为 1–256（默认 256）。
 - 未知的 JSON 字段会被拒绝，manifest 不是“宽松扩展”格式。
 
 ### 页面、分组与控件
@@ -207,7 +211,7 @@ pages[]                    页面：id, title, 可选 description, sections[]
     items[]                控件：id, type, title, 可选 description, 类型字段
 ```
 
-五种控件类型：
+八种控件类型：
 
 #### `toggle`
 
@@ -252,6 +256,88 @@ pages[]                    页面：id, title, 可选 description, sections[]
 `step` 省略时为 `1`。拖拽期间手柄连续跟随指针，松手时把值吸附到 `step` 并保存；
 脚本看到的也是吸附后的值。显示时整数不带小数点，非整数最多显示 6 位小数；
 `unit` 为 `%` 时直接贴在数字后（`50%`），其它单位加一个空格（`5 dB`）。
+
+#### `curve`
+
+```json
+{
+  "id": "eqCurve",
+  "type": "curve",
+  "title": "EQ curve",
+  "min": -12,
+  "max": 12,
+  "step": 1,
+  "unit": "dB",
+  "showRows": true,
+  "points": [
+    { "id": "low", "label": "100 Hz", "x": 100 },
+    { "id": "mid", "label": "1 kHz", "x": 1000 },
+    { "id": "high", "label": "8 kHz", "x": 8000 }
+  ],
+  "default": [0, 2, -2]
+}
+```
+
+多段 EQ 曲线：1–32 个点，`x` 为频率 Hz，按 x 升序排列后显示在对数横轴上；
+纵轴按 `min..=max` 绘制网格。`step` 省略时为 `1`；`unit` 用于显示数值。值为数字
+数组（按 x 排序后的每点一个数字），写入时校验长度、范围与数字类型，合法数字按
+`step` 吸附。鼠标或触摸上下拖动会选中最近频点并实时预览，松手提交并保存；选中
+点显示标签与当前数值。`showRows: true` 时曲线下方为每个点显示一行滑条，与曲线
+共享同一个数组值。越界、长度不对或非数字的动作返回值会被拒绝，面板不会崩溃。
+
+#### `slider-list`
+
+```json
+{
+  "id": "eqBands",
+  "type": "slider-list",
+  "title": "EQ bands",
+  "rows": [
+    {
+      "id": "low",
+      "title": "100 Hz",
+      "min": -12,
+      "max": 12,
+      "step": 1,
+      "unit": "dB",
+      "default": 0
+    },
+    {
+      "id": "high",
+      "title": "8 kHz",
+      "min": -12,
+      "max": 12,
+      "step": 1,
+      "unit": "dB",
+      "default": 0
+    }
+  ]
+}
+```
+
+1–32 行滑条显示在同一张列表卡片内；每行有唯一的 `id`、`title`、`min` / `max` /
+`step` / `default`，可选 `description` 与 `unit`。拖动（鼠标或触摸）时实时更新，
+松手按该行 `step` 吸附并保存。值是 `{ "<row-id>": number }` 对象；缺失的行使用
+该行 `default`，动作返回值里出现未知行 id、越界值或非数字会被拒绝。
+
+#### `text`
+
+```json
+{
+  "id": "profileName",
+  "type": "text",
+  "title": "Preset name",
+  "placeholder": { "en": "New preset name", "zh-Hans": "新预设名称" },
+  "maxLength": 48,
+  "default": ""
+}
+```
+
+单行文本输入框：`default` 省略时为空字符串；`maxLength` 为 1–256（默认 256）；
+`placeholder` 是本地化文本，最多 200 字节。值为字符串，允许清空；控制字符会被
+过滤，超长输入按字符数截断。输入框复用 `denial_look_gpui::input`（走 GPUI fork
+的 text-input-v3 / IME，由 Denial shell 的软键盘弹出）。输入过程中实时更新内存
+值，按回车或在失焦时提交、持久化并刷新动态页面。
 
 #### `action`
 
@@ -341,7 +427,7 @@ pages[]                    页面：id, title, 可选 description, sections[]
 | `{id}` | 当前动作条目的 `id` |
 | `{extension}` | 扩展 `id` |
 | `{extension_dir}` | 扩展目录的绝对路径 |
-| `{value:<item-id>}` | 另一个条目的当前值：toggle 为 `true` / `false`，choice 为选项 `value`，slider 为数字，info 为当前语言的文本 |
+| `{value:<item-id>}` | 另一个条目的当前值：toggle 为 `true` / `false`，choice 为选项 `value`，slider 为数字，curve / slider-list 为 JSON 文本，text 为字符串，info 为当前语言的文本 |
 
 - 子进程的 stdin / stdout / stderr 都关闭，以当前用户权限运行，不提权。
 - 超时由面板配置 `actions.timeout_seconds` 控制（默认 30 秒，范围 1–600 秒）；
@@ -435,7 +521,7 @@ stdin，关闭 stdin，从 stdout 读取一个 JSON 响应，然后等待进程�
 | `language` | 面板当前语言标签（目前为 `en` 或 `zh-Hans`），用于脚本自行生成本地化文本 |
 | `handler` | 仅 `action`：动作条目声明的 `handler` 名 |
 | `item` | 仅 `action`：触发动作的条目 `id` |
-| `values` | 当前控件值映射（只包含有值的 toggle / choice / slider） |
+| `values` | 当前控件值映射（包含 toggle / choice / slider / curve / slider-list / text 等有值控件） |
 | `source` | `entry` 文件内容（UTF-8，最大 512 KiB） |
 | `timeout_ms` | 本次请求的超时毫秒数 |
 | `paths` | 当前 XDG 路径 `{ home, data, config, state, cache }`；`home` 可能为 `null` |
@@ -443,13 +529,14 @@ stdin，关闭 stdin，从 stdout 读取一个 JSON 响应，然后等待进程�
 
 `values` 的细节：
 
-- 如果 manifest 已有 `pages`（包括静态回退页面），请求会先补齐这些页面中
-  toggle / choice / slider 的默认值。
+- 如果 manifest 已有 `pages`（包括静态回退页面），请求会先补齐这些页面中所有
+  有值控件（toggle / choice / slider / curve / slider-list / text）的默认值。
 - 如果 manifest 没有 `pages` 且还没有成功 `describe` 过，`values` 只包含用户保存
   过的值；脚本应对缺失的键使用自己的默认值，并在 `describe` 返回的控件中声明
   `default`。
 - 成功 `describe` 后，后续请求会包含新页面中控件的默认值。
-- 值类型：toggle 为布尔值，choice 为字符串，slider 为数字。
+- 值类型：toggle 为布尔值，choice 为字符串，slider 为数字，curve 为数字数组，
+  slider-list 为 `{ rowId: number }` 对象，text 为字符串。
 
 ### 5.4 响应 JSON（helper stdout → 面板）
 
@@ -499,8 +586,10 @@ stdout 只能写一个 JSON 对象；调试输出和日志写到 stderr，否则
   显示在底部状态提示 chip 中。脚本应按请求里的 `language` 自行本地化。
 - `values` 可选：最多 512 项；每个键必须是当前扩展页面中存在的控件 `id`，值必须
   符合该控件的类型与范围（choice 必须在选项内，slider 必须在 `min..=max` 内，
-  toggle 必须是布尔值）。校验通过后写入 `values.json`；动态扩展会在应用更新后
-  再次调用 `describe`。
+  toggle 必须是布尔值，curve 必须是正确长度的数字数组且每项在范围内，slider-list
+  必须是只含已知行 id 的数字对象，text 必须是字符串并按 `maxLength` 截断）。
+  校验通过后写入 `values.json`；动态扩展会在动作成功后再次调用 `describe`，
+  用新的 `values` 刷新页面（例如新保存的预设出现在 choice 选项里）。
 - 失败可以返回 `{"error": "原因"}`、`{"ok": false, "message": "原因"}`，或直接
   抛出 JS 异常（QuickJS 会转成 `error` 响应）；非零退出码也视为失败。失败不会
   修改控件值，也不会让面板崩溃；动态扩展保留上一次成功的页面，并在首页显示
@@ -651,12 +740,17 @@ api.actions.bump = (values, context) => {
 
 完整可运行示例：[`examples/scripted-js/`](../examples/scripted-js/)，演示
 `panel.log` / `console`、`panel.readText("note.txt")`、`panel.run("/bin/echo", ...)`
-与 `bump` / `reset` / `echo` handler，附带 `PKGBUILD` 与 `debian/` 打包配方。
+与 `bump` / `reset` / `echo` handler；[`examples/eq-presets/`](../examples/eq-presets/)
+演示 10 点 `curve`、10 行 `slider-list`、`text` 预设名、动作写回后的动态
+`describe` 刷新与 `panel.storage` 持久化。两者都附带 `PKGBUILD` 与 `debian/` 打包
+配方。
 
 ## 6. 控件值持久化
 
-- 面板只保存用户改过的 toggle / choice / slider 值，写入
-  `$XDG_CONFIG_HOME/denial-panel/values.json`（临时文件 + 原子重命名，权限 0600）。
+- 面板只保存用户改过的 toggle / choice / slider / curve / slider-list / text 值，
+  写入 `$XDG_CONFIG_HOME/denial-panel/values.json`（临时文件 + 原子重命名，权限
+  0600）。curve 存数字数组，slider-list 存行 id 到数字的对象，text 存字符串；
+  text 在回车或失焦提交时保存。
 - 按 `扩展 id → item id` 索引；升级、重装扩展不会丢失用户值；卸载扩展后值仍保留。
 - 未改动的项始终取 manifest（或动态 `describe` 页面）中的 `default`。存储值若已
   不符合当前控件类型 / 范围（例如选项被删掉），回退到默认值。
