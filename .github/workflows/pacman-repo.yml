@@ -35,12 +35,26 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Compute package version
+        id: version
+        run: |
+          count="$(git rev-list --count HEAD)"
+          sha="$(git rev-parse --short=7 HEAD)"
+          echo "pkgver=0.1.0.r${count}.g${sha}" >> "$GITHUB_OUTPUT"
+
       - name: Prepare build user and pacman
         run: |
           # pacman's download sandbox needs Landlock/seccomp support that is
           # not available in every container runtime.
           if ! grep -q '^DisableSandbox' /etc/pacman.conf; then
             sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+          fi
+          # Arch Linux ARM's default makepkg.conf still uses .pkg.tar.xz;
+          # force zstd so both architectures produce the same package format.
+          if grep -q '^PKGEXT=' /etc/makepkg.conf; then
+            sed -i "s/^PKGEXT=.*/PKGEXT='.pkg.tar.zst'/" /etc/makepkg.conf
+          else
+            echo "PKGEXT='.pkg.tar.zst'" >> /etc/makepkg.conf
           fi
           useradd -m -s /bin/bash builder
           chown -R builder:builder "$GITHUB_WORKSPACE"
@@ -72,6 +86,8 @@ jobs:
 
       - name: Build packages
         run: |
+          # actions/cache may restore root-owned files into builder's home.
+          chown -R builder:builder /home/builder/.cargo /home/builder/.rustup
           runuser -u builder -- env \
             HOME=/home/builder \
             USER=builder \
@@ -79,6 +95,7 @@ jobs:
             RUSTUP_HOME=/home/builder/.rustup \
             PATH=/home/builder/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
             CARGO_BUILD_JOBS="$(nproc)" \
+            DENIAL_PKGVER="${{ steps.version.outputs.pkgver }}" \
             PKGDEST="$GITHUB_WORKSPACE/dist/${{ matrix.arch }}" \
             bash -c 'mkdir -p "$PKGDEST" && cd "$1" && makepkg --nodeps --noconfirm --cleanbuild' _ \
             "$GITHUB_WORKSPACE/tools/packaging/arch"

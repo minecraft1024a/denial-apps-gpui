@@ -12,8 +12,12 @@
 pkgbase=denial-apps-gpui
 pkgname=('denial-panel' 'denial-oobe' 'denial-oobe-service')
 
-_repo_root="$(cd "$startdir/../../.." && pwd)"
-pkgver=0.1.0.r$(git -C "$_repo_root" rev-list --count HEAD 2>/dev/null || echo 0).g$(git -C "$_repo_root" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+if [[ -n ${DENIAL_PKGVER:-} ]]; then
+  pkgver=$DENIAL_PKGVER
+else
+  _repo_root="$(cd "$startdir/../../.." && pwd)"
+  pkgver=0.1.0.r$(git -C "$_repo_root" rev-list --count HEAD 2>/dev/null || echo 0).g$(git -C "$_repo_root" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+fi
 pkgrel=1
 arch=('x86_64' 'aarch64')
 url='https://github.com/denialwm/denial-apps-gpui'
