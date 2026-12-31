@@ -45,11 +45,11 @@ Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
 > 另已落地可扩展面板 [`apps/panel/`](apps/panel/README.md)（二进制
 > `denial-panel` 与独立的 QuickJS helper `denial-panel-js`）：默认不提供任何
 > 页面，页面由声明式 `extension.json` 的 pacman（`.pkg.tar.zst`）/ apt
-> （`.deb`）扩展包安装到 `/usr/share/denial-panel/extensions/` 后提供，并可用
-> Python / shell 等外部解释器或独立的 QuickJS helper 实现动态页面与动作逻辑；
-> 只保留包管理器安装，界面文字跟随 Denial / 系统语言，扩展文本支持语言映射对象、
-> 脚本请求带 `language`，滑块拖拽连续并复用共享弹簧动效（ADR-0010、ADR-0011、
-> ADR-0012、ADR-0013）；未做视觉验证。
+> （`.deb`）扩展包安装到 `/usr/share/denial-panel/extensions/` 后提供，动态页面与
+> 动作逻辑只由独立的 QuickJS helper（`denial-panel-js`）执行，提供显式宿主 API
+> 与扩展私有存储 / 日志；只保留包管理器安装，界面文字跟随 Denial / 系统语言，
+> 扩展文本支持语言映射对象、脚本请求带 `language`，滑块拖拽连续并复用共享弹簧
+> 动效（ADR-0010、ADR-0011、ADR-0012、ADR-0013、ADR-0014）；未做视觉验证。
 
 ## 文档
 

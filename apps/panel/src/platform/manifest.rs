@@ -1,12 +1,11 @@
 //! The declarative extension manifest (`extension.json`).
 //!
-//! An extension declares pages, sections and widgets, and may name an
-//! external script provider for dynamic pages and action handlers: either an
-//! interpreter plus an argument vector, or a JavaScript file run by the
-//! separate `denial-panel-js` helper process. It never loads native code into
-//! the panel process. Actions name a program or handler, never a shell command
-//! line. Everything is bounded and validated here before an extension can be
-//! shown or installed.
+//! An extension declares pages, sections and widgets, and may name a
+//! JavaScript script provider for dynamic pages and action handlers. The
+//! script runs in the separate `denial-panel-js` QuickJS helper process; the
+//! panel never embeds an interpreter or loads native code. Actions name a
+//! program or handler, never a shell command line. Everything is bounded and
+//! validated here before an extension can be shown or installed.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -168,13 +167,11 @@ pub struct Command {
     pub args: Vec<String>,
 }
 
-/// How an extension runs its script provider. `Process` starts an interpreter
-/// directly (for example `/usr/bin/python3`); `QuickJs` runs a JavaScript file
-/// in the separate `denial-panel-js` helper process.
+/// How an extension runs its script provider: a JavaScript entry file run in
+/// the separate `denial-panel-js` QuickJS helper process.
 #[derive(Clone, Debug, PartialEq)]
-pub enum ScriptProvider {
-    Process(Command),
-    QuickJs { entry: String },
+pub struct ScriptProvider {
+    pub entry: String,
 }
 
 impl Manifest {
@@ -576,47 +573,24 @@ fn parse_item(value: &Value, context: &str) -> Result<Item, String> {
 
 fn parse_script(value: &Value, context: &str) -> Result<ScriptProvider, String> {
     let object = as_object(value, context)?;
-    let has_engine = object.contains_key("engine");
-    let has_program = object.contains_key("program");
-    match (has_engine, has_program) {
-        (true, true) => Err(format!(
-            "{context}: script must have either engine or program, not both"
-        )),
-        (false, false) => Err(format!("{context}: script needs engine or program")),
-        (true, false) => {
-            if object.contains_key("args") {
-                return Err(format!("{context}: QuickJS scripts use entry, not args"));
-            }
-            for key in object.keys() {
-                if key != "engine" && key != "entry" {
-                    return Err(format!(
-                        "{context}: unknown script field {key:?} (expected engine and entry)"
-                    ));
-                }
-            }
-            let engine = required_string(object, "engine", 32)
-                .map_err(|error| format!("{context}: {error}"))?;
-            if engine != "quickjs" {
-                return Err(format!(
-                    "{context}: unknown script engine {engine:?} (expected quickjs)"
-                ));
-            }
-            let entry = required_string(object, "entry", MAX_ARG_BYTES)
-                .map_err(|error| format!("{context}: {error}"))?;
-            validate_script_entry(&entry).map_err(|error| format!("{context}: {error}"))?;
-            Ok(ScriptProvider::QuickJs { entry })
-        }
-        (false, true) => {
-            for key in object.keys() {
-                if key != "program" && key != "args" {
-                    return Err(format!(
-                        "{context}: unknown script field {key:?} (expected program and args)"
-                    ));
-                }
-            }
-            parse_command(value, context).map(ScriptProvider::Process)
+    for key in object.keys() {
+        if key != "engine" && key != "entry" {
+            return Err(format!(
+                "{context}: unknown script field {key:?} (expected engine and entry)"
+            ));
         }
     }
+    let engine =
+        required_string(object, "engine", 32).map_err(|error| format!("{context}: {error}"))?;
+    if engine != "quickjs" {
+        return Err(format!(
+            "{context}: unknown script engine {engine:?} (expected quickjs)"
+        ));
+    }
+    let entry = required_string(object, "entry", MAX_ARG_BYTES)
+        .map_err(|error| format!("{context}: {error}"))?;
+    validate_script_entry(&entry).map_err(|error| format!("{context}: {error}"))?;
+    Ok(ScriptProvider { entry })
 }
 
 fn validate_script_entry(entry: &str) -> Result<(), String> {
@@ -1019,7 +993,7 @@ mod tests {
             "schema_version": 1,
             "id": "org.example.script",
             "name": "Script",
-            "script": { "program": "/usr/bin/python3", "args": ["{extension_dir}/main.py"] }
+            "script": { "engine": "quickjs", "entry": "main.js" }
         });
         let manifest = parse_manifest(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(manifest.dynamic);
@@ -1032,7 +1006,7 @@ mod tests {
         });
         assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
         value["script"] = serde_json::json!({
-            "program": "/usr/bin/python3", "args": ["{extension_dir}/main.py"]
+            "engine": "quickjs", "entry": "main.js"
         });
         let manifest = parse_manifest(&serde_json::to_vec(&value).unwrap()).unwrap();
         assert!(!manifest.dynamic);
@@ -1062,7 +1036,7 @@ mod tests {
         assert!(manifest.dynamic);
         assert_eq!(
             manifest.script,
-            Some(ScriptProvider::QuickJs {
+            Some(ScriptProvider {
                 entry: "main.js".to_owned()
             })
         );
@@ -1076,8 +1050,13 @@ mod tests {
         assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
         value["script"] = serde_json::json!({
             "program": "/usr/bin/python3",
+            "args": ["{extension_dir}/main.py"]
+        });
+        assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
+        value["script"] = serde_json::json!({
             "engine": "quickjs",
-            "entry": "main.js"
+            "entry": "main.js",
+            "program": "/usr/bin/python3"
         });
         assert!(parse_manifest(&serde_json::to_vec(&value).unwrap()).is_err());
         value["script"] = serde_json::json!({ "engine": "duktape", "entry": "main.js" });

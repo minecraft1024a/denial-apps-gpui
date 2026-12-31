@@ -63,7 +63,7 @@
     "scripts": {
       "type": "object",
       "title": "Scripts",
-      "description": "How extension script providers (Python, JavaScript, shell, …) run. Scripts are external processes speaking JSON over stdin/stdout; the panel embeds no interpreter.",
+      "description": "How extension QuickJS script providers run. The separate denial-panel-js helper process speaks JSON over stdin/stdout; the panel embeds no interpreter.",
       "properties": {
         "timeout_seconds": {
           "type": "integer",

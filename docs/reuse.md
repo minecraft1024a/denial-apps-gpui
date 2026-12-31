@@ -168,7 +168,7 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | 组件 | 上游位置 | 与本仓库的关系 |
 | --- | --- | --- |
 | Settings | `denial-apps/apps/settings`，`denial-settings` | 桌面设置的主入口；控制面板只做补充或独立场景，不重复已有页面（ADR-0004） |
-| 可扩展面板 | 本仓库 `apps/panel`（`denial-panel`、`denial-panel-js`） | 默认无内置页面，只承载包管理器安装的声明式扩展页面（pacman / apt，无面板内安装入口）；脚本提供者用外部解释器进程或独立的 QuickJS helper 进程（JSON over stdin/stdout），面板进程不内嵌运行时；界面语言经 `denial_look::words` 跟随 Denial / 系统 locale，扩展 manifest 与脚本页面支持语言映射对象、脚本请求带 `language`；滑块拖拽连续、开关 / 分段选择使用 `denial_look_gpui::motion` 弹簧；不接管 Settings 已有页面，也不修改 Denial 设置（ADR-0010、ADR-0011、ADR-0012、ADR-0013） |
+| 可扩展面板 | 本仓库 `apps/panel`（`denial-panel`、`denial-panel-js`） | 默认无内置页面，只承载包管理器安装的声明式扩展页面（pacman / apt，无面板内安装入口）；脚本提供者只支持独立的 QuickJS helper 进程（`denial-panel-js`，JSON over stdin/stdout），面板进程不内嵌运行时，宿主 API 显式提供 `panel.run`（无 shell）、`storage`、`paths`、`getenv`、`readText` / `readFile` / `writeFile`、日志与 `console`；界面语言经 `denial_look::words` 跟随 Denial / 系统 locale，扩展 manifest 与脚本页面支持语言映射对象、脚本请求带 `language`；滑块拖拽连续、开关 / 分段选择使用 `denial_look_gpui::motion` 弹簧；不接管 Settings 已有页面，也不修改 Denial 设置（ADR-0010、ADR-0011、ADR-0012、ADR-0013、ADR-0014） |
 | Welcome（首次启动向导） | `settings --welcome`，`denial-apps/apps/settings/src/settings/welcome.rs`、`src/welcome.rs`；文档 `docs/WELCOME_APP.md` | 写 `$XDG_CONFIG_HOME/denial/welcome`，每次启动以 `--welcome --autostart` 拉起；OOBE 必须先确定与它的关系（ADR-0003），不得同时运行两个向导 |
 | Polkit agent / Access / AppChooser / FileChooser / ScreenShare 对话框 | `denial-apps/apps/polkit` | 直接复用，不在本仓库重写 |
 | 锁屏 / 解锁 / 认证 | Denial shell + `deniald`（`--start-locked`、`denial-pin` PAM） | 登录后的认证由桌面负责；greeter 只处理登录前的 greetd 认证 |

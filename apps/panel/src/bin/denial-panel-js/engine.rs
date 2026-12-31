@@ -3,20 +3,22 @@
 //! The script is evaluated in a fresh QuickJS runtime with a memory limit, a
 //! stack limit and a deadline interrupt handler. The only host capabilities
 //! exposed to JavaScript are the explicit functions documented in
-//! `apps/panel/README.md`: `panel.log`, `panel.readText` (files inside the
-//! extension directory only), `panel.run` (an absolute program, no shell) and
-//! read-only `panel.extension`, `panel.extensionDir` and `panel.language`.
-//! There is no Node.js API, no module loader and no implicit filesystem,
-//! process or network access.
+//! `apps/panel/docs/plugins.md`: logging, extension-local `readText`, direct
+//! absolute-program `run`, per-extension `storage`, `getenv`, `paths`,
+//! `readFile` / `writeFile`, and read-only `extension`, `extensionDir` and
+//! `language`. There is no Node.js API, no module loader and no implicit
+//! filesystem, process or network access.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command as Process, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use rquickjs::{CatchResultExt, Context, Function, Runtime};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const MAX_REQUEST_BYTES: usize = 4 * 1024 * 1024;
@@ -25,13 +27,35 @@ pub const MAX_MEMORY_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_STACK_BYTES: usize = 512 * 1024;
 pub const MAX_READ_BYTES: usize = 256 * 1024;
 pub const MAX_OUTPUT_BYTES: usize = 256 * 1024;
+pub const MAX_INPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_LOG_BYTES: usize = 4096;
 pub const MAX_ARGS: usize = 64;
 pub const MAX_ARG_BYTES: usize = 4096;
+pub const MAX_ENV: usize = 64;
+pub const MAX_ENV_KEY_BYTES: usize = 256;
+pub const MAX_ENV_VALUE_BYTES: usize = 4096;
+pub const MAX_STORAGE_BYTES: usize = 256 * 1024;
+pub const MAX_STORAGE_KEYS: usize = 256;
+pub const MAX_STORAGE_KEY_BYTES: usize = 128;
 pub const MAX_ERROR_BYTES: usize = 16 * 1024;
 const DEFAULT_TIMEOUT_MS: u64 = 5000;
 const MAX_TIMEOUT_MS: u64 = 120_000;
 const IO_GRACE: Duration = Duration::from_secs(1);
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Paths {
+    #[serde(default)]
+    pub home: Option<String>,
+    #[serde(default)]
+    pub data: String,
+    #[serde(default)]
+    pub config: String,
+    #[serde(default)]
+    pub state: String,
+    #[serde(default)]
+    pub cache: String,
+}
 
 #[derive(Deserialize)]
 pub struct Request {
@@ -47,6 +71,10 @@ pub struct Request {
     pub source: Option<String>,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub paths: Paths,
+    #[serde(default)]
+    pub state_file: String,
 }
 
 fn default_language() -> String {
@@ -58,22 +86,49 @@ const PRELUDE: &str = r#"(function () {
   const hostLog = globalThis.__hostLog;
   const hostReadText = globalThis.__hostReadText;
   const hostRun = globalThis.__hostRun;
+  const hostStorage = globalThis.__hostStorage;
+  const hostGetenv = globalThis.__hostGetenv;
+  const hostReadFile = globalThis.__hostReadFile;
+  const hostWriteFile = globalThis.__hostWriteFile;
   const extension = String(globalThis.__panelExtension);
   const extensionDir = String(globalThis.__panelExtensionDir);
   const language = String(globalThis.__panelLanguage);
+  const paths = Object.freeze(JSON.parse(String(globalThis.__panelPaths)));
   delete globalThis.__hostLog;
   delete globalThis.__hostReadText;
   delete globalThis.__hostRun;
+  delete globalThis.__hostStorage;
+  delete globalThis.__hostGetenv;
+  delete globalThis.__hostReadFile;
+  delete globalThis.__hostWriteFile;
   delete globalThis.__panelExtension;
   delete globalThis.__panelExtensionDir;
   delete globalThis.__panelLanguage;
+  delete globalThis.__panelPaths;
+
+  function result(raw) {
+    const parsed = JSON.parse(raw);
+    if (!parsed || parsed.ok !== true) {
+      throw new Error(parsed && typeof parsed.error === "string" ? parsed.error : "host call failed");
+    }
+    return parsed;
+  }
 
   function unwrap(raw) {
-    const result = JSON.parse(raw);
-    if (!result || result.ok !== true) {
-      throw new Error(result && typeof result.error === "string" ? result.error : "host call failed");
+    return result(raw).value;
+  }
+
+  function requireString(value, what) {
+    if (typeof value !== "string") {
+      throw new TypeError(what + " must be a string");
     }
-    return result.value;
+  }
+
+  function requireKey(key) {
+    requireString(key, "panel.storage key");
+    if (key.length === 0) {
+      throw new TypeError("panel.storage key must not be empty");
+    }
   }
 
   function formatArg(value) {
@@ -86,29 +141,104 @@ const PRELUDE: &str = r#"(function () {
     }
   }
 
+  const storage = Object.freeze({
+    get(key) {
+      requireKey(key);
+      const response = unwrap(hostStorage(JSON.stringify({ op: "get", key })));
+      return response.found ? response.value : undefined;
+    },
+    set(key, value) {
+      requireKey(key);
+      if (value === undefined) {
+        throw new TypeError("panel.storage.set value must be JSON-serializable");
+      }
+      const valueText = JSON.stringify(value);
+      if (typeof valueText !== "string") {
+        throw new TypeError("panel.storage.set value must be JSON-serializable");
+      }
+      unwrap(hostStorage(JSON.stringify({ op: "set", key, value: valueText })));
+    },
+    delete(key) {
+      requireKey(key);
+      unwrap(hostStorage(JSON.stringify({ op: "delete", key })));
+    },
+    keys() {
+      return unwrap(hostStorage(JSON.stringify({ op: "keys" })));
+    },
+  });
+
   const panel = {
     actions: Object.create(null),
     log(...args) {
       hostLog(args.map(formatArg).join(" "));
     },
     readText(path) {
-      if (typeof path !== "string") {
-        throw new TypeError("panel.readText path must be a string");
-      }
+      requireString(path, "panel.readText path");
       return unwrap(hostReadText(path));
     },
-    run(program, args) {
-      if (typeof program !== "string") {
-        throw new TypeError("panel.run program must be a string");
-      }
+    readFile(path) {
+      requireString(path, "panel.readFile path");
+      return unwrap(hostReadFile(path));
+    },
+    writeFile(path, text) {
+      requireString(path, "panel.writeFile path");
+      requireString(text, "panel.writeFile text");
+      unwrap(hostWriteFile(JSON.stringify({ path, text })));
+    },
+    getenv(name) {
+      requireString(name, "panel.getenv name");
+      return unwrap(hostGetenv(name));
+    },
+    storage,
+    run(program, args, options) {
+      requireString(program, "panel.run program");
       if (args !== undefined && !Array.isArray(args)) {
         throw new TypeError("panel.run args must be an array");
       }
-      const payload = JSON.stringify({
+      const payload = {
         program,
         args: (args || []).map(String),
-      });
-      return unwrap(hostRun(payload));
+      };
+      if (options !== undefined && options !== null) {
+        if (typeof options !== "object" || Array.isArray(options)) {
+          throw new TypeError("panel.run options must be an object");
+        }
+        for (const key of Object.keys(options)) {
+          if (key !== "input" && key !== "cwd" && key !== "env" && key !== "timeoutMs") {
+            throw new TypeError("unknown panel.run option " + JSON.stringify(key));
+          }
+        }
+        if (options.input !== undefined) {
+          requireString(options.input, "panel.run input");
+          payload.input = options.input;
+        }
+        if (options.cwd !== undefined) {
+          requireString(options.cwd, "panel.run cwd");
+          payload.cwd = options.cwd;
+        }
+        if (options.env !== undefined) {
+          if (!options.env || typeof options.env !== "object" || Array.isArray(options.env)) {
+            throw new TypeError("panel.run env must be an object");
+          }
+          const env = {};
+          for (const [key, value] of Object.entries(options.env)) {
+            requireString(value, "panel.run env value");
+            env[key] = value;
+          }
+          payload.env = env;
+        }
+        if (options.timeoutMs !== undefined) {
+          if (
+            typeof options.timeoutMs !== "number" ||
+            !Number.isFinite(options.timeoutMs) ||
+            !Number.isInteger(options.timeoutMs)
+          ) {
+            throw new TypeError("panel.run timeoutMs must be an integer");
+          }
+          payload.timeoutMs = options.timeoutMs;
+        }
+      }
+      return unwrap(hostRun(JSON.stringify(payload)));
     },
   };
   Object.defineProperty(panel, "extension", {
@@ -129,11 +259,30 @@ const PRELUDE: &str = r#"(function () {
     configurable: false,
     enumerable: true,
   });
+  Object.defineProperty(panel, "paths", {
+    value: paths,
+    writable: false,
+    configurable: false,
+    enumerable: true,
+  });
   Object.defineProperty(globalThis, "panel", {
     value: panel,
     writable: true,
     configurable: true,
     enumerable: true,
+  });
+  const consoleObject = Object.freeze({
+    log: (...args) => panel.log(...args),
+    info: (...args) => panel.log(...args),
+    debug: (...args) => panel.log(...args),
+    warn: (...args) => panel.log(...args),
+    error: (...args) => panel.log(...args),
+  });
+  Object.defineProperty(globalThis, "console", {
+    value: consoleObject,
+    writable: false,
+    configurable: false,
+    enumerable: false,
   });
 })();"#;
 
@@ -237,6 +386,8 @@ fn run_js(
     runtime.set_gc_threshold(4 * 1024 * 1024);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
 
+    let paths_json = serde_json::to_string(&request.paths)
+        .map_err(|error| format!("could not encode paths: {error}"))?;
     let context = Context::full(&runtime)
         .map_err(|error| format!("could not create QuickJS context: {error}"))?;
     context.with(|ctx| {
@@ -256,6 +407,21 @@ fn run_js(
             host_run(&payload, deadline)
         })
         .map_err(|error| format!("could not create host run function: {error}"))?;
+        let state_file = request.state_file.clone();
+        let storage_fn = Function::new(ctx.clone(), move |payload: String| -> String {
+            host_storage(&state_file, &payload)
+        })
+        .map_err(|error| format!("could not create host storage function: {error}"))?;
+        let getenv_fn = Function::new(ctx.clone(), |name: String| -> String { host_getenv(&name) })
+            .map_err(|error| format!("could not create host getenv function: {error}"))?;
+        let read_file_fn = Function::new(ctx.clone(), |path: String| -> String {
+            host_read_file(&path)
+        })
+        .map_err(|error| format!("could not create host readFile function: {error}"))?;
+        let write_file_fn = Function::new(ctx.clone(), |payload: String| -> String {
+            host_write_file(&payload)
+        })
+        .map_err(|error| format!("could not create host writeFile function: {error}"))?;
 
         globals
             .set("__hostLog", log_fn)
@@ -266,6 +432,18 @@ fn run_js(
         globals
             .set("__hostRun", run_fn)
             .map_err(|error| format!("could not expose host run function: {error}"))?;
+        globals
+            .set("__hostStorage", storage_fn)
+            .map_err(|error| format!("could not expose host storage function: {error}"))?;
+        globals
+            .set("__hostGetenv", getenv_fn)
+            .map_err(|error| format!("could not expose host getenv function: {error}"))?;
+        globals
+            .set("__hostReadFile", read_file_fn)
+            .map_err(|error| format!("could not expose host readFile function: {error}"))?;
+        globals
+            .set("__hostWriteFile", write_file_fn)
+            .map_err(|error| format!("could not expose host writeFile function: {error}"))?;
         globals
             .set("__panelExtension", request.extension.clone())
             .map_err(|error| format!("could not expose extension id: {error}"))?;
@@ -278,6 +456,9 @@ fn run_js(
         globals
             .set("__panelLanguage", request.language.clone())
             .map_err(|error| format!("could not expose language: {error}"))?;
+        globals
+            .set("__panelPaths", paths_json)
+            .map_err(|error| format!("could not expose paths: {error}"))?;
 
         ctx.eval::<(), _>(PRELUDE)
             .catch(&ctx)
@@ -327,6 +508,22 @@ fn validate_absolute_path(path: &str, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn validate_absolute_file_path(path: &str, what: &str) -> Result<(), String> {
+    validate_absolute_path(path, what)?;
+    if Path::new(path)
+        .components()
+        .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
+    {
+        return Err(format!(
+            "{what} {path:?} must not contain '.' or '..' components"
+        ));
+    }
+    if path.chars().any(char::is_control) {
+        return Err(format!("{what} {path:?} contains control characters"));
+    }
+    Ok(())
+}
+
 fn host_read_text(root: &Path, path: &str) -> String {
     match read_extension_text(root, path) {
         Ok(text) => json!({ "ok": true, "value": text }).to_string(),
@@ -366,36 +563,330 @@ fn read_extension_text(root: &Path, relative: &str) -> Result<String, String> {
             "path {relative:?} resolves outside the extension directory"
         ));
     }
-    let file = std::fs::File::open(&canonical)
-        .map_err(|error| format!("could not open {relative:?}: {error}"))?;
+    read_text_file(&canonical, relative)
+}
+
+fn read_text_file(path: &Path, label: &str) -> Result<String, String> {
+    let file =
+        std::fs::File::open(path).map_err(|error| format!("could not open {label:?}: {error}"))?;
     let metadata = file
         .metadata()
-        .map_err(|error| format!("could not inspect {relative:?}: {error}"))?;
+        .map_err(|error| format!("could not inspect {label:?}: {error}"))?;
     if !metadata.is_file() {
-        return Err(format!("{relative:?} is not a regular file"));
+        return Err(format!("{label:?} is not a regular file"));
     }
     if metadata.len() > MAX_READ_BYTES as u64 {
-        return Err(format!(
-            "{relative:?} is larger than {MAX_READ_BYTES} bytes"
-        ));
+        return Err(format!("{label:?} is larger than {MAX_READ_BYTES} bytes"));
     }
     let mut bytes = Vec::new();
     file.take(MAX_READ_BYTES as u64 + 1)
         .read_to_end(&mut bytes)
-        .map_err(|error| format!("could not read {relative:?}: {error}"))?;
+        .map_err(|error| format!("could not read {label:?}: {error}"))?;
     if bytes.len() > MAX_READ_BYTES {
-        return Err(format!(
-            "{relative:?} is larger than {MAX_READ_BYTES} bytes"
-        ));
+        return Err(format!("{label:?} is larger than {MAX_READ_BYTES} bytes"));
     }
-    String::from_utf8(bytes).map_err(|_| format!("{relative:?} is not valid UTF-8"))
+    String::from_utf8(bytes).map_err(|_| format!("{label:?} is not valid UTF-8"))
+}
+
+fn host_read_file(path: &str) -> String {
+    match read_user_text(path) {
+        Ok(text) => json!({ "ok": true, "value": text }).to_string(),
+        Err(error) => json!({ "ok": false, "error": error }).to_string(),
+    }
+}
+
+fn read_user_text(path: &str) -> Result<String, String> {
+    validate_absolute_file_path(path, "path")?;
+    let canonical = std::fs::canonicalize(path)
+        .map_err(|error| format!("could not inspect {path:?}: {error}"))?;
+    read_text_file(&canonical, path)
 }
 
 #[derive(Deserialize)]
+struct WriteFileRequest {
+    path: String,
+    text: String,
+}
+
+fn host_write_file(payload: &str) -> String {
+    match write_user_text(payload) {
+        Ok(()) => json!({ "ok": true, "value": null }).to_string(),
+        Err(error) => json!({ "ok": false, "error": error }).to_string(),
+    }
+}
+
+fn write_user_text(payload: &str) -> Result<(), String> {
+    let request: WriteFileRequest = serde_json::from_str(payload)
+        .map_err(|error| format!("invalid writeFile request: {error}"))?;
+    validate_absolute_file_path(&request.path, "path")?;
+    if request.text.len() > MAX_READ_BYTES {
+        return Err(format!("text is larger than {MAX_READ_BYTES} bytes"));
+    }
+    let path = Path::new(&request.path);
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("path {:?} has no parent directory", request.path))?;
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("path {:?} does not name a file", request.path))?;
+    let parent = std::fs::canonicalize(parent)
+        .map_err(|error| format!("could not inspect parent of {:?}: {error}", request.path))?;
+    if !parent.is_dir() {
+        return Err(format!("parent of {:?} is not a directory", request.path));
+    }
+    let target = parent.join(file_name);
+    let permissions = match std::fs::symlink_metadata(&target) {
+        Ok(metadata) => {
+            if !metadata.file_type().is_file() {
+                return Err(format!(
+                    "path {:?} must be a regular file, not a symlink or directory",
+                    request.path
+                ));
+            }
+            Some(metadata.permissions())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!("could not inspect {:?}: {error}", request.path));
+        }
+    };
+    let temporary = unique_temp_path(&parent, "write");
+    let result = (|| -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let mut file = options.open(&temporary)?;
+        file.write_all(request.text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        if let Some(permissions) = permissions {
+            std::fs::set_permissions(&temporary, permissions)?;
+        }
+        std::fs::rename(&temporary, &target)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("could not write {:?}: {error}", request.path));
+    }
+    Ok(())
+}
+
+fn unique_temp_path(parent: &Path, purpose: &str) -> PathBuf {
+    let count = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(
+        ".denial-panel-{purpose}-{}-{count}.tmp",
+        std::process::id()
+    ))
+}
+
+fn host_getenv(name: &str) -> String {
+    match get_env(name) {
+        Ok(value) => json!({ "ok": true, "value": value }).to_string(),
+        Err(error) => json!({ "ok": false, "error": error }).to_string(),
+    }
+}
+
+fn get_env(name: &str) -> Result<Option<String>, String> {
+    if name.is_empty() {
+        return Err("environment variable name must not be empty".to_owned());
+    }
+    if name.len() > MAX_ENV_KEY_BYTES {
+        return Err(format!(
+            "environment variable name is longer than {MAX_ENV_KEY_BYTES} bytes"
+        ));
+    }
+    if name.contains('\0') || name.contains('=') {
+        return Err("environment variable name must not contain NUL or '='".to_owned());
+    }
+    Ok(std::env::var_os(name).map(|value| value.to_string_lossy().into_owned()))
+}
+
+#[derive(Deserialize, Serialize)]
+struct StorageFile {
+    schema_version: u32,
+    #[serde(default)]
+    values: BTreeMap<String, Value>,
+}
+
+impl Default for StorageFile {
+    fn default() -> Self {
+        Self {
+            schema_version: 1,
+            values: BTreeMap::new(),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct StorageRequest {
+    op: String,
+    #[serde(default)]
+    key: String,
+    #[serde(default)]
+    value: Option<String>,
+}
+
+fn validate_storage_key(key: &str) -> Result<(), String> {
+    if key.is_empty() {
+        return Err("storage key must not be empty".to_owned());
+    }
+    if key.len() > MAX_STORAGE_KEY_BYTES {
+        return Err(format!(
+            "storage key is longer than {MAX_STORAGE_KEY_BYTES} bytes"
+        ));
+    }
+    if key.chars().any(char::is_control) {
+        return Err("storage key contains control characters".to_owned());
+    }
+    Ok(())
+}
+
+fn storage_load(path: &Path) -> Result<BTreeMap<String, Value>, String> {
+    if path.as_os_str().is_empty() {
+        return Err("no state file was provided for this extension".to_owned());
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(BTreeMap::new());
+        }
+        Err(error) => return Err(format!("could not read {}: {error}", path.display())),
+    };
+    if bytes.len() > MAX_STORAGE_BYTES {
+        return Err(format!(
+            "{} is larger than {MAX_STORAGE_BYTES} bytes",
+            path.display()
+        ));
+    }
+    let file: StorageFile = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{} is not valid storage JSON: {error}", path.display()))?;
+    if file.schema_version != 1 {
+        return Err(format!(
+            "{} has storage schema version {} (expected 1)",
+            path.display(),
+            file.schema_version
+        ));
+    }
+    if file.values.len() > MAX_STORAGE_KEYS {
+        return Err(format!(
+            "{} has more than {MAX_STORAGE_KEYS} keys",
+            path.display()
+        ));
+    }
+    for key in file.values.keys() {
+        validate_storage_key(key)?;
+    }
+    Ok(file.values)
+}
+
+fn storage_save(path: &Path, values: &BTreeMap<String, Value>) -> Result<(), String> {
+    if path.as_os_str().is_empty() {
+        return Err("no state file was provided for this extension".to_owned());
+    }
+    if values.len() > MAX_STORAGE_KEYS {
+        return Err(format!("storage may hold at most {MAX_STORAGE_KEYS} keys"));
+    }
+    for key in values.keys() {
+        validate_storage_key(key)?;
+    }
+    let file = StorageFile {
+        schema_version: 1,
+        values: values.clone(),
+    };
+    let bytes =
+        serde_json::to_vec(&file).map_err(|error| format!("could not encode storage: {error}"))?;
+    if bytes.len() > MAX_STORAGE_BYTES {
+        return Err(format!("storage is larger than {MAX_STORAGE_BYTES} bytes"));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    let temporary = unique_temp_path(parent, "state");
+    let result = (|| -> std::io::Result<()> {
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create_new(true).mode(0o600);
+        let mut file = options.open(&temporary)?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temporary, path)
+    })();
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(format!("could not save {}: {error}", path.display()));
+    }
+    Ok(())
+}
+
+fn host_storage(state_file: &str, payload: &str) -> String {
+    match storage_op(Path::new(state_file), payload) {
+        Ok(value) => json!({ "ok": true, "value": value }).to_string(),
+        Err(error) => json!({ "ok": false, "error": error }).to_string(),
+    }
+}
+
+fn storage_op(path: &Path, payload: &str) -> Result<Value, String> {
+    let request: StorageRequest = serde_json::from_str(payload)
+        .map_err(|error| format!("invalid storage request: {error}"))?;
+    match request.op.as_str() {
+        "get" => {
+            validate_storage_key(&request.key)?;
+            let values = storage_load(path)?;
+            Ok(match values.get(&request.key) {
+                Some(value) => json!({ "found": true, "value": value }),
+                None => json!({ "found": false }),
+            })
+        }
+        "set" => {
+            validate_storage_key(&request.key)?;
+            let value_text = request
+                .value
+                .ok_or_else(|| "storage set needs a value".to_owned())?;
+            let value: Value = serde_json::from_str(&value_text)
+                .map_err(|error| format!("storage value is not valid JSON: {error}"))?;
+            let mut values = storage_load(path)?;
+            if !values.contains_key(&request.key) && values.len() >= MAX_STORAGE_KEYS {
+                return Err(format!("storage may hold at most {MAX_STORAGE_KEYS} keys"));
+            }
+            values.insert(request.key, value);
+            storage_save(path, &values)?;
+            Ok(Value::Null)
+        }
+        "delete" => {
+            validate_storage_key(&request.key)?;
+            let mut values = storage_load(path)?;
+            if values.remove(&request.key).is_some() {
+                storage_save(path, &values)?;
+            }
+            Ok(Value::Null)
+        }
+        "keys" => {
+            let values = storage_load(path)?;
+            Ok(Value::Array(
+                values.into_keys().map(Value::String).collect(),
+            ))
+        }
+        other => Err(format!("unknown storage operation {other:?}")),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct RunRequest {
     program: String,
     #[serde(default)]
     args: Vec<String>,
+    #[serde(default)]
+    input: Option<String>,
+    #[serde(default)]
+    cwd: Option<String>,
+    #[serde(default)]
+    env: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
 }
 
 fn host_run(payload: &str, deadline: Instant) -> String {
@@ -406,17 +897,33 @@ fn host_run(payload: &str, deadline: Instant) -> String {
 }
 
 fn validate_program(program: &str) -> Result<(), String> {
-    validate_absolute_path(program, "program")?;
-    if Path::new(program)
-        .components()
-        .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-    {
-        return Err(format!(
-            "program {program:?} must not contain '.' or '..' components"
-        ));
+    validate_absolute_file_path(program, "program")
+}
+
+fn validate_env(env: &BTreeMap<String, String>) -> Result<(), String> {
+    if env.len() > MAX_ENV {
+        return Err(format!("env may have at most {MAX_ENV} entries"));
     }
-    if program.chars().any(char::is_control) {
-        return Err(format!("program {program:?} contains control characters"));
+    for (key, value) in env {
+        if key.is_empty() {
+            return Err("environment variable name must not be empty".to_owned());
+        }
+        if key.len() > MAX_ENV_KEY_BYTES {
+            return Err(format!(
+                "environment variable name is longer than {MAX_ENV_KEY_BYTES} bytes"
+            ));
+        }
+        if key.contains('\0') || key.contains('=') {
+            return Err("environment variable name must not contain NUL or '='".to_owned());
+        }
+        if value.len() > MAX_ENV_VALUE_BYTES {
+            return Err(format!(
+                "environment variable value is longer than {MAX_ENV_VALUE_BYTES} bytes"
+            ));
+        }
+        if value.contains('\0') {
+            return Err("environment variable value contains a NUL byte".to_owned());
+        }
     }
     Ok(())
 }
@@ -438,16 +945,47 @@ fn run_host_command(payload: &str, deadline: Instant) -> Result<Value, String> {
             return Err(format!("argument {index} contains a NUL byte"));
         }
     }
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    if let Some(input) = &request.input
+        && input.len() > MAX_INPUT_BYTES
+    {
+        return Err(format!("input is larger than {MAX_INPUT_BYTES} bytes"));
+    }
+    if let Some(cwd) = &request.cwd {
+        validate_absolute_file_path(cwd, "cwd")?;
+    }
+    if let Some(env) = &request.env {
+        validate_env(env)?;
+    }
+    let effective_deadline = match request.timeout_ms {
+        Some(ms) => {
+            if !(1..=MAX_TIMEOUT_MS).contains(&ms) {
+                return Err(format!("timeoutMs must be between 1 and {MAX_TIMEOUT_MS}"));
+            }
+            deadline.min(Instant::now() + Duration::from_millis(ms))
+        }
+        None => deadline,
+    };
+    let remaining = effective_deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err("timed out before the command could start".to_owned());
     }
+    let input_bytes = request.input.map(String::into_bytes);
     let mut command = Process::new(&request.program);
     command
         .args(&request.args)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if input_bytes.is_some() {
+        command.stdin(Stdio::piped());
+    } else {
+        command.stdin(Stdio::null());
+    }
+    if let Some(cwd) = request.cwd {
+        command.current_dir(cwd);
+    }
+    if let Some(env) = request.env {
+        command.envs(env);
+    }
     use std::os::unix::process::CommandExt;
     command.process_group(0);
     // If the helper is killed (for example by the panel's backstop timeout),
@@ -464,6 +1002,14 @@ fn run_host_command(payload: &str, deadline: Instant) -> Result<Value, String> {
     let mut child = command
         .spawn()
         .map_err(|error| format!("could not start {}: {error}", request.program))?;
+    if let Some(input) = input_bytes
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+            let _ = stdin.flush();
+        });
+    }
     let pid = child.id() as i32;
     let kill_group = || {
         // SAFETY: kill only signals the process group created for this child.
@@ -494,7 +1040,7 @@ fn run_host_command(payload: &str, deadline: Instant) -> Result<Value, String> {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {
-                if Instant::now() >= deadline {
+                if Instant::now() >= effective_deadline {
                     kill_group();
                     let _ = child.wait();
                     return Err(format!("{} timed out", request.program));
@@ -580,6 +1126,14 @@ mod tests {
             "values": { "count": 2 },
             "source": source,
             "timeout_ms": timeout_ms,
+            "paths": {
+                "home": "/tmp",
+                "data": "/tmp/data",
+                "config": "/tmp/config",
+                "state": "/tmp/state",
+                "cache": "/tmp/cache",
+            },
+            "state_file": dir.join("state.json").to_string_lossy(),
         })
         .to_string()
     }
@@ -636,14 +1190,18 @@ mod tests {
     }
 
     #[test]
-    fn language_is_exposed_and_read_only() {
+    fn language_and_paths_are_exposed_and_read_only() {
         let source = r#"
             panel.describe = () => {
               let threw = false;
               try { panel.language = "en"; } catch (_) { threw = true; }
+              let pathsThrew = false;
+              try { panel.paths = {}; } catch (_) { pathsThrew = true; }
               return { pages: [{ id: "main", title: "Main", sections: [{ items: [
                 { id: "lang", type: "info", title: "Lang", value: panel.language },
-                { id: "readonly", type: "info", title: "RO", value: String(threw) }
+                { id: "readonly", type: "info", title: "RO", value: String(threw) },
+                { id: "home", type: "info", title: "Home", value: panel.paths.home },
+                { id: "paths", type: "info", title: "Paths", value: String(pathsThrew) }
               ] }] }] };
             };
         "#;
@@ -655,6 +1213,14 @@ mod tests {
         );
         assert_eq!(
             value["pages"][0]["sections"][0]["items"][1]["value"],
+            "true"
+        );
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][2]["value"],
+            "/tmp"
+        );
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][3]["value"],
             "true"
         );
     }
@@ -751,6 +1317,140 @@ mod tests {
                 .as_str()
                 .unwrap()
                 .contains("..")
+        );
+    }
+
+    #[test]
+    fn host_run_options_work_and_report_nonzero_exit() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = r#"
+            panel.describe = () => {
+              const input = panel.run("/bin/cat", [], { input: "from stdin" });
+              const cwd = panel.run("/bin/pwd", [], { cwd: "/tmp" });
+              const env = panel.run("/bin/sh", ["-c", "printf %s \"$PANEL_TEST_VALUE\""], {
+                env: { PANEL_TEST_VALUE: "from env" },
+              });
+              const failed = panel.run("/bin/false", []);
+              return { pages: [{ id: "main", title: "Main", sections: [{ items: [
+                { id: "input", type: "info", title: "Input", value: input.stdout },
+                { id: "cwd", type: "info", title: "Cwd", value: cwd.stdout.trim() },
+                { id: "env", type: "info", title: "Env", value: env.stdout },
+                { id: "failed", type: "info", title: "Failed", value: String(failed.success) + ":" + String(failed.code) }
+              ] }] }] };
+            };
+        "#;
+        let response = execute(&request_for(dir.path(), "describe", source, None, 3000));
+        let value = response_json(&response);
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][0]["value"],
+            "from stdin"
+        );
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][1]["value"],
+            "/tmp"
+        );
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][2]["value"],
+            "from env"
+        );
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][3]["value"],
+            "false:1"
+        );
+    }
+
+    #[test]
+    fn host_storage_round_trips_and_is_bounded() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = r#"
+            panel.describe = () => {
+              panel.storage.set("last", { id: "wlan0" });
+              const last = panel.storage.get("last");
+              const keys = panel.storage.keys();
+              panel.storage.delete("last");
+              return { pages: [{ id: "main", title: "Main", sections: [{ items: [
+                { id: "id", type: "info", title: "Id", value: last.id },
+                { id: "keys", type: "info", title: "Keys", value: keys.join(",") },
+                { id: "after", type: "info", title: "After", value: String(panel.storage.get("last")) }
+              ] }] }] };
+            };
+        "#;
+        let response = execute(&request_for(dir.path(), "describe", source, None, 2000));
+        let value = response_json(&response);
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][0]["value"],
+            "wlan0"
+        );
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][1]["value"],
+            "last"
+        );
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][2]["value"],
+            "undefined"
+        );
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(dir.path().join("state.json")).unwrap()).unwrap();
+        assert_eq!(saved["schema_version"], 1);
+        assert_eq!(saved["values"], json!({}));
+    }
+
+    #[test]
+    fn host_file_api_reads_writes_and_rejects_bad_paths() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let target = root.join("config.txt");
+        let target_text = target.to_string_lossy().replace('\\', "\\\\");
+        let source = format!(
+            r#"
+            panel.describe = () => {{
+              panel.writeFile("{target_text}", "hello file");
+              const text = panel.readFile("{target_text}");
+              return {{ pages: [{{ id: "main", title: "Main", sections: [{{ items: [
+                {{ id: "text", type: "info", title: "Text", value: text }}
+              ] }}] }}] }};
+            }};
+            "#
+        );
+        let response = execute(&request_for(&root, "describe", &source, None, 2000));
+        let value = response_json(&response);
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][0]["value"],
+            "hello file"
+        );
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "hello file");
+
+        let source = r#"
+            panel.describe = () => {
+              panel.readFile("relative.txt");
+              return { pages: [] };
+            };
+        "#;
+        let response = execute(&request_for(&root, "describe", source, None, 2000));
+        assert!(
+            response_json(&response)["error"]
+                .as_str()
+                .unwrap()
+                .contains("absolute")
+        );
+    }
+
+    #[test]
+    fn console_and_getenv_are_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = r#"
+            panel.describe = () => {
+              console.log("console log works");
+              return { pages: [{ id: "main", title: "Main", sections: [{ items: [
+                { id: "path", type: "info", title: "Path", value: String(panel.getenv("PATH") !== null) }
+              ] }] }] };
+            };
+        "#;
+        let response = execute(&request_for(dir.path(), "describe", source, None, 2000));
+        let value = response_json(&response);
+        assert_eq!(
+            value["pages"][0]["sections"][0]["items"][0]["value"],
+            "true"
         );
     }
 

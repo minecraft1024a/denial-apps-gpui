@@ -23,7 +23,7 @@ panel executable, one directory above it, `/usr/libexec/denial-panel/`,
 `/usr/libexec/denial-panel/denial-panel-js` is recommended; keeping it beside
 `/usr/bin/denial-panel` also works.
 
-Extension packages (for example `examples/hello/`, `examples/scripted/` and
+Extension packages (for example `examples/hello/` and
 `examples/scripted-js/`) depend on `denial-panel` and install their files under
 `/usr/share/denial-panel/extensions/<extension-id>/`. They are installed and
 removed only by the distribution package manager (pacman / apt); the panel has

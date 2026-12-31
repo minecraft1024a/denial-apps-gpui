@@ -11,8 +11,8 @@
       Pages are contributed by declarative extension packages (.deb or .tar.zst)
       installed by the distribution package manager (pacman / apt). Each extension describes pages,
       sections and widgets in extension.json; no native code is loaded into the panel.
-      Dynamic extensions may run an external interpreter or a separate QuickJS helper
-      process through a bounded JSON protocol.
+      Dynamic extensions run JavaScript in a separate QuickJS helper process
+      through a bounded JSON protocol.
     </p>
     <p>
       The panel follows Denial's theme, materials, language, input and inset

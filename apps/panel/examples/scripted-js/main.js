@@ -2,10 +2,11 @@
 //
 // The panel sends one JSON request and expects one JSON result. The only host
 // capabilities are the explicit `panel` API documented in apps/panel/README.md:
-// log, readText (extension-local files), run (an absolute program, no shell),
-// and the read-only extension, extensionDir and language values.
+// logging, readText (extension-local files), storage, run (an absolute
+// program, no shell), and the read-only extension, extensionDir, language,
+// paths and getenv values.
 const api = globalThis.panel;
-api.log("scripted-js loaded for", api.extension, "in", api.language);
+console.log("scripted-js loaded for", api.extension, "in", api.language);
 
 const zh = String(api.language).toLowerCase().startsWith("zh");
 const tr = (english, chinese) => (zh ? chinese : english);
@@ -15,6 +16,7 @@ function describe(values) {
   const count = Math.min(10, Math.max(0, Number(values.count ?? 0)));
   const mode = String(values.mode ?? "normal");
   const modeLabel = mode === "normal" ? tr("normal", "正常") : tr("loud", "响亮");
+  const savedCount = api.storage.get("lastCount");
   let note;
   try {
     note = api.readText("note.txt").trim();
@@ -82,6 +84,19 @@ function describe(values) {
                 ),
                 value: note,
               },
+              {
+                id: "saved",
+                type: "info",
+                title: text("Saved count", "已保存计数"),
+                description: text(
+                  "Kept per extension with panel.storage.",
+                  "通过 panel.storage 按扩展保存。"
+                ),
+                value:
+                  savedCount === undefined
+                    ? tr("none", "无")
+                    : String(savedCount),
+              },
             ],
           },
           {
@@ -125,6 +140,8 @@ api.describe = (values) => describe(values);
 
 api.actions.bump = (values) => {
   const count = Math.min(10, Math.max(0, Number(values.count ?? 0)) + 1);
+  api.storage.set("lastCount", count);
+  console.log("bumped count to", count);
   return {
     ok: true,
     message: tr(`Count is now ${count}`, `计数现在是 ${count}`),
@@ -132,11 +149,14 @@ api.actions.bump = (values) => {
   };
 };
 
-api.actions.reset = () => ({
-  ok: true,
-  message: tr("Count reset", "计数已重置"),
-  values: { count: 0 },
-});
+api.actions.reset = () => {
+  api.storage.delete("lastCount");
+  return {
+    ok: true,
+    message: tr("Count reset", "计数已重置"),
+    values: { count: 0 },
+  };
+};
 
 api.actions.echo = () => {
   const result = api.run("/bin/echo", ["hello", "from", "panel.run"]);

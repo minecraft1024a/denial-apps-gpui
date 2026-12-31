@@ -1,12 +1,13 @@
 # 0010. 可扩展面板（denial-panel）的边界、扩展格式与包安装
 
-- 状态：已接受
+- 状态：已被 0014 部分取代（删除外部解释器脚本提供者，只保留 QuickJS）
 - 日期：2026-12-31
 - 相关：[`docs/reuse.md`](../reuse.md)、[`docs/configuration.md`](../configuration.md)、
   [`docs/decisions/README.md`](README.md)、
   [`apps/panel/README.md`](../../apps/panel/README.md)、
   [ADR-0011](0011-panel-quickjs-helper.md)（JavaScript helper 扩展）、
   [ADR-0012](0012-panel-package-manager-only.md)（取代用户级导入与界面安装入口）、
+  [ADR-0014](0014-panel-quickjs-only-scripts.md)（删除外部解释器脚本提供者）、
   ADR-0004（待写）
 
 ## 背景
@@ -117,4 +118,4 @@
   `--page` 转交尚未实现；系统级 pacman / apt 包安装到
   `/usr/share/denial-panel/extensions` 由发行版打包负责，面板只读发现；示例
   PKGBUILD / debian 配方见 `apps/panel/examples/hello/` 与
-  `apps/panel/examples/scripted/`。
+  `apps/panel/examples/scripted-js/`。

@@ -1,34 +1,36 @@
-//! Script providers: extension logic written in an interpreted language
-//! (Python, JavaScript, shell, …).
+//! QuickJS script providers.
 //!
 //! The panel never embeds an interpreter or loads code into its own process.
-//! It runs the extension's declared interpreter with an argument vector (no
-//! shell), or the separate `denial-panel-js` helper for JavaScript, writes one
-//! JSON request to stdin, closes stdin, reads one bounded JSON response from
-//! stdout and kills the whole process group on timeout. See
-//! `docs/decisions/0010-extensible-panel.md` and
-//! `docs/decisions/0011-panel-quickjs-helper.md` for the protocol and its
-//! security limits.
+//! It starts the separate `denial-panel-js` QuickJS helper for the extension's
+//! JavaScript entry file, writes one JSON request to stdin, closes stdin,
+//! reads one bounded JSON response from stdout and kills the whole process
+//! group on timeout. Script stderr is always forwarded to the panel's stderr
+//! and appended to the extension's log file; on failure it is also included
+//! in the error shown in the UI. See
+//! `docs/decisions/0011-panel-quickjs-helper.md` and
+//! `docs/decisions/0014-panel-quickjs-only-scripts.md` for the protocol and
+//! its security limits.
 
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::process::{Command as Process, Stdio};
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
 use serde_json::Value;
 
-use super::command::expand_script_command;
 use super::extensions::Extension;
 use super::manifest::{Page, ScriptProvider, parse_pages};
+use super::paths;
 
 pub const SCRIPT_PROTOCOL: u32 = 1;
 pub const MAX_SCRIPT_OUTPUT_BYTES: usize = 1024 * 1024;
 pub const MAX_SCRIPT_ERROR_BYTES: usize = 16 * 1024;
 pub const MAX_SCRIPT_SOURCE_BYTES: usize = 512 * 1024;
 pub const MAX_ACTION_MESSAGE_BYTES: usize = 500;
+pub const MAX_SCRIPT_LOG_BYTES: usize = 256 * 1024;
 const MAX_VALUE_UPDATES: usize = 512;
 const IO_GRACE: Duration = Duration::from_secs(1);
 /// Extra time the panel waits before killing the QuickJS helper. The helper
@@ -36,6 +38,28 @@ const IO_GRACE: Duration = Duration::from_secs(1);
 /// child process it started and write its error response.
 const JS_HELPER_BACKSTOP_GRACE: Duration = Duration::from_millis(500);
 const JS_HELPER_NAME: &str = "denial-panel-js";
+
+#[derive(Serialize)]
+struct Paths {
+    home: Option<String>,
+    data: String,
+    config: String,
+    state: String,
+    cache: String,
+}
+
+impl Paths {
+    fn current() -> Self {
+        let path = |path: std::path::PathBuf| path.to_string_lossy().into_owned();
+        Self {
+            home: paths::home_dir().map(path),
+            data: path(paths::data_home()),
+            config: path(paths::config_home()),
+            state: path(paths::state_home()),
+            cache: path(paths::cache_home()),
+        }
+    }
+}
 
 #[derive(Serialize)]
 struct Request<'a> {
@@ -51,14 +75,15 @@ struct Request<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     item: Option<&'a str>,
     values: BTreeMap<String, Value>,
-    /// JavaScript source for the QuickJS helper; never sent to process
-    /// providers.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<&'a str>,
+    /// JavaScript source for the QuickJS helper.
+    source: &'a str,
     /// The script timeout in milliseconds, used by the QuickJS helper for its
-    /// interrupt handler and host calls. Process providers ignore it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    timeout_ms: Option<u64>,
+    /// interrupt handler and host calls.
+    timeout_ms: u64,
+    /// Read-only XDG paths exposed as `panel.paths`.
+    paths: Paths,
+    /// Per-extension state file used by `panel.storage`.
+    state_file: String,
 }
 
 /// What an action handler returned: an optional message for the status chip
@@ -172,54 +197,37 @@ fn call_provider(
         .script
         .as_ref()
         .ok_or_else(|| format!("{} has no script provider", extension.manifest.id))?;
-    let extension_dir = extension.root.to_string_lossy().into_owned();
-    match script {
-        ScriptProvider::Process(command) => {
-            let (program, args) = expand_script_command(command, extension)?;
-            let request = Request {
-                protocol: SCRIPT_PROTOCOL,
-                op,
-                extension: &extension.manifest.id,
-                extension_dir,
-                language,
-                handler,
-                item,
-                values,
-                source: None,
-                timeout_ms: None,
-            };
-            run_script(&program, &args, &request, timeout)
-        }
-        ScriptProvider::QuickJs { entry } => {
-            let root = std::fs::canonicalize(&extension.root).map_err(|error| {
-                format!(
-                    "could not inspect extension directory {}: {error}",
-                    extension.root.display()
-                )
-            })?;
-            let source = read_script_source(&root, entry)?;
-            let helper = js_helper_path()?;
-            let timeout_ms = timeout.as_millis().clamp(1, u64::MAX as u128) as u64;
-            let request = Request {
-                protocol: SCRIPT_PROTOCOL,
-                op,
-                extension: &extension.manifest.id,
-                extension_dir: root.to_string_lossy().into_owned(),
-                language,
-                handler,
-                item,
-                values,
-                source: Some(&source),
-                timeout_ms: Some(timeout_ms),
-            };
-            run_script(
-                &helper,
-                &[],
-                &request,
-                timeout.saturating_add(JS_HELPER_BACKSTOP_GRACE),
-            )
-        }
-    }
+    let ScriptProvider { entry } = script;
+    let root = std::fs::canonicalize(&extension.root).map_err(|error| {
+        format!(
+            "could not inspect extension directory {}: {error}",
+            extension.root.display()
+        )
+    })?;
+    let source = read_script_source(&root, entry)?;
+    let helper = js_helper_path()?;
+    let timeout_ms = timeout.as_millis().clamp(1, u64::MAX as u128) as u64;
+    let request = Request {
+        protocol: SCRIPT_PROTOCOL,
+        op,
+        extension: &extension.manifest.id,
+        extension_dir: root.to_string_lossy().into_owned(),
+        language,
+        handler,
+        item,
+        values,
+        source: &source,
+        timeout_ms,
+        paths: Paths::current(),
+        state_file: paths::script_state_path(&extension.manifest.id)
+            .to_string_lossy()
+            .into_owned(),
+    };
+    run_script(
+        &helper,
+        &request,
+        timeout.saturating_add(JS_HELPER_BACKSTOP_GRACE),
+    )
 }
 
 fn read_script_source(root: &Path, entry: &str) -> Result<String, String> {
@@ -370,17 +378,64 @@ fn read_capped(mut reader: impl Read, limit: usize) -> Vec<u8> {
     }
 }
 
-fn run_script(
-    program: &Path,
-    args: &[String],
-    request: &Request<'_>,
-    timeout: Duration,
-) -> Result<Vec<u8>, String> {
+fn collect_stderr(err_rx: &mpsc::Receiver<Vec<u8>>) -> String {
+    err_rx
+        .recv_timeout(IO_GRACE)
+        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
+        .unwrap_or_default()
+}
+
+fn forward_script_log(extension: &str, op: &str, stderr: &str) {
+    let text = stderr.trim();
+    if text.is_empty() {
+        return;
+    }
+    for line in text.lines() {
+        eprintln!("panel: script {extension} [{op}]: {line}");
+    }
+    if let Err(error) = append_script_log(extension, op, text) {
+        eprintln!("panel: could not write script log for {extension}: {error}");
+    }
+}
+
+fn append_script_log(extension: &str, op: &str, text: &str) -> Result<(), String> {
+    let path = paths::script_log_path(extension);
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("{} has no parent directory", path.display()))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+    if let Ok(metadata) = std::fs::metadata(&path)
+        && metadata.len() >= MAX_SCRIPT_LOG_BYTES as u64
+    {
+        let old = path.with_extension("log.1");
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(&path, &old)
+            .map_err(|error| format!("could not rotate {}: {error}", path.display()))?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).append(true);
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+    let mut file = options
+        .open(&path)
+        .map_err(|error| format!("could not open {}: {error}", path.display()))?;
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or_default();
+    for line in text.lines() {
+        writeln!(file, "[{timestamp}] [{extension}] [{op}] {line}")
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn run_script(program: &Path, request: &Request<'_>, timeout: Duration) -> Result<Vec<u8>, String> {
     let payload = serde_json::to_vec(request)
         .map_err(|error| format!("could not encode script request: {error}"))?;
     let mut command = Process::new(program);
     command
-        .args(args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -426,43 +481,67 @@ fn run_script(
             libc::kill(-pid, libc::SIGKILL);
         }
     };
+    let collect_and_forward = || {
+        let stderr_text = collect_stderr(&err_rx);
+        forward_script_log(request.extension, request.op, &stderr_text);
+        stderr_text
+    };
+    let with_stderr = |stderr_text: &str, message: String| {
+        if stderr_text.is_empty() {
+            message
+        } else {
+            format!("{message} (stderr: {stderr_text})")
+        }
+    };
     let status = match wait_rx.recv_timeout(timeout) {
         Ok(Ok(status)) => status,
         Ok(Err(error)) => {
             kill();
-            return Err(format!("could not wait for {}: {error}", program.display()));
+            let stderr_text = collect_and_forward();
+            return Err(with_stderr(
+                &stderr_text,
+                format!("could not wait for {}: {error}", program.display()),
+            ));
         }
         Err(mpsc::RecvTimeoutError::Timeout) => {
             kill();
             let _ = wait_rx.recv_timeout(IO_GRACE);
-            return Err(format!(
-                "{} timed out after {} seconds",
-                program.display(),
-                timeout.as_secs()
+            let stderr_text = collect_and_forward();
+            return Err(with_stderr(
+                &stderr_text,
+                format!(
+                    "{} timed out after {} seconds",
+                    program.display(),
+                    timeout.as_secs()
+                ),
             ));
         }
         Err(mpsc::RecvTimeoutError::Disconnected) => {
-            return Err(format!("lost script process {}", program.display()));
+            kill();
+            let stderr_text = collect_and_forward();
+            return Err(with_stderr(
+                &stderr_text,
+                format!("lost script process {}", program.display()),
+            ));
         }
     };
     let output = match out_rx.recv_timeout(IO_GRACE) {
         Ok(Ok(bytes)) => bytes,
         Ok(Err(error)) => {
             kill();
-            return Err(error);
+            let stderr_text = collect_and_forward();
+            return Err(with_stderr(&stderr_text, error));
         }
         Err(_) => {
             kill();
-            return Err(format!(
-                "{} did not close stdout after exiting",
-                program.display()
+            let stderr_text = collect_and_forward();
+            return Err(with_stderr(
+                &stderr_text,
+                format!("{} did not close stdout after exiting", program.display()),
             ));
         }
     };
-    let stderr_text = err_rx
-        .recv_timeout(IO_GRACE)
-        .map(|bytes| String::from_utf8_lossy(&bytes).trim().to_owned())
-        .unwrap_or_default();
+    let stderr_text = collect_and_forward();
     let suffix = if stderr_text.is_empty() {
         String::new()
     } else {
@@ -472,7 +551,7 @@ fn run_script(
         if let Ok(object) = parse_response_object(&output)
             && let Some(error) = response_error(&object)
         {
-            return Err(error);
+            return Err(format!("{error}{suffix}"));
         }
         return Err(format!(
             "{} exited with {status}{suffix}",
@@ -499,131 +578,6 @@ fn run_script(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::platform::extensions::Source;
-    use crate::platform::manifest::parse_manifest;
-    use std::path::PathBuf;
-
-    fn shell_extension(dir: &Path, script: &str, dynamic: bool, with_pages: bool) -> Extension {
-        std::fs::write(dir.join("run.sh"), script).unwrap();
-        let mut manifest = serde_json::json!({
-            "schema_version": 1,
-            "id": "org.example.script",
-            "name": "Script",
-            "script": { "program": "/bin/sh", "args": ["{extension_dir}/run.sh"] }
-        });
-        if dynamic {
-            manifest["dynamic"] = Value::from(true);
-        }
-        if with_pages {
-            manifest["pages"] = serde_json::json!([{
-                "id": "main",
-                "title": "Main",
-                "sections": [{ "items": [
-                    { "id": "n", "type": "slider", "title": "N", "min": 0, "max": 10, "default": 2 },
-                    { "id": "go", "type": "action", "title": "Go", "handler": "bump" }
-                ] }]
-            }]);
-        }
-        let manifest = parse_manifest(&serde_json::to_vec(&manifest).unwrap()).unwrap();
-        Extension {
-            manifest,
-            root: dir.to_path_buf(),
-            source: Source::User,
-        }
-    }
-
-    #[test]
-    fn describe_parses_pages_from_a_script() {
-        let dir = tempfile::tempdir().unwrap();
-        let script = r#"cat >/dev/null; printf '%s' '{"pages":[{"id":"main","title":"Main","sections":[{"items":[{"id":"n","type":"slider","title":"N","min":0,"max":10,"default":2},{"id":"go","type":"action","title":"Go","handler":"bump"}]}]}]}'"#;
-        let extension = shell_extension(dir.path(), script, true, false);
-        let pages = describe(&extension, BTreeMap::new(), "en", Duration::from_secs(2)).unwrap();
-        assert_eq!(pages.len(), 1);
-        assert!(matches!(
-            pages[0].sections[0].items[1].widget,
-            crate::platform::manifest::Widget::Action {
-                handler: Some(_),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn script_receives_language_and_may_return_localized_pages() {
-        let dir = tempfile::tempdir().unwrap();
-        let script = r#"req=$(cat); if printf '%s' "$req" | grep -q '"language":"zh-Hans"'; then printf '%s' '{"pages":[{"id":"main","title":{"en":"Main","zh-Hans":"主页"},"sections":[{"items":[{"id":"x","type":"info","title":"X","value":"1"}]}]}]}'; else printf '%s' '{"error":"missing language"}'; fi"#;
-        let extension = shell_extension(dir.path(), script, true, false);
-        let pages = describe(
-            &extension,
-            BTreeMap::new(),
-            "zh-Hans",
-            Duration::from_secs(2),
-        )
-        .unwrap();
-        assert_eq!(
-            pages[0]
-                .title
-                .resolve(denial_look::words::Language::Chinese),
-            "主页"
-        );
-    }
-
-    #[test]
-    fn action_returns_message_and_validated_values() {
-        let dir = tempfile::tempdir().unwrap();
-        let script =
-            r#"cat >/dev/null; printf '%s' '{"ok":true,"message":"Bumped","values":{"n":5}}'"#;
-        let extension = shell_extension(dir.path(), script, false, true);
-        let result = action(
-            &extension,
-            "bump",
-            "go",
-            BTreeMap::new(),
-            "en",
-            Duration::from_secs(2),
-        )
-        .unwrap();
-        assert_eq!(result.message.as_deref(), Some("Bumped"));
-        assert_eq!(result.values.get("n"), Some(&Value::from(5.0)));
-
-        let bad = r#"cat >/dev/null; printf '%s' '{"values":{"n":50}}'"#;
-        let extension = shell_extension(dir.path(), bad, false, true);
-        assert!(
-            action(
-                &extension,
-                "bump",
-                "go",
-                BTreeMap::new(),
-                "en",
-                Duration::from_secs(2)
-            )
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn reports_script_errors_and_timeouts() {
-        let dir = tempfile::tempdir().unwrap();
-        let script = r#"cat >/dev/null; printf '%s' '{"error":"nope"}'"#;
-        let extension = shell_extension(dir.path(), script, true, false);
-        assert_eq!(
-            describe(&extension, BTreeMap::new(), "en", Duration::from_secs(2)).unwrap_err(),
-            "nope"
-        );
-
-        let script = "cat >/dev/null; sleep 5";
-        let extension = shell_extension(dir.path(), script, true, false);
-        assert!(
-            describe(
-                &extension,
-                BTreeMap::new(),
-                "en",
-                Duration::from_millis(100)
-            )
-            .unwrap_err()
-            .contains("timed out")
-        );
-    }
 
     #[test]
     fn quickjs_source_must_stay_inside_the_extension_directory() {
@@ -655,35 +609,5 @@ mod tests {
         .unwrap();
         let error = read_script_source(&root, "huge.js").unwrap_err();
         assert!(error.contains("larger"), "{error}");
-    }
-
-    #[test]
-    fn example_scripted_extension_runs_with_python_when_available() {
-        let python = Path::new("/usr/bin/python3");
-        if !python.exists() {
-            return;
-        }
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/scripted");
-        let manifest =
-            crate::platform::extensions::read_manifest_file(&root.join("extension.json")).unwrap();
-        let mut extension = Extension {
-            manifest,
-            root,
-            source: Source::User,
-        };
-        let pages = describe(&extension, BTreeMap::new(), "en", Duration::from_secs(5)).unwrap();
-        assert_eq!(pages.len(), 1);
-        extension.manifest.pages = pages;
-        let result = action(
-            &extension,
-            "bump",
-            "bump",
-            BTreeMap::new(),
-            "en",
-            Duration::from_secs(5),
-        )
-        .unwrap();
-        assert_eq!(result.values.get("count"), Some(&Value::from(1.0)));
-        assert!(result.message.is_some());
     }
 }

@@ -1,8 +1,9 @@
 # 0011. JavaScript 脚本提供者使用独立 QuickJS helper 进程
 
-- 状态：已接受
+- 状态：已被 0014 部分取代（删除外部解释器形式并扩展 QuickJS 宿主 API / 日志）
 - 日期：2026-12-31
 - 相关：[ADR-0010](0010-extensible-panel.md)、
+  [ADR-0014](0014-panel-quickjs-only-scripts.md)、
   [`apps/panel/README.md`](../../apps/panel/README.md)、[`docs/reuse.md`](../reuse.md)
 
 ## 背景

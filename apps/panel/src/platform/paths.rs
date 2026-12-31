@@ -39,6 +39,25 @@ pub fn data_home() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".local/share"))
 }
 
+/// `$XDG_STATE_HOME`, else `~/.local/state`.
+pub fn state_home() -> PathBuf {
+    absolute_env("XDG_STATE_HOME")
+        .or_else(|| home().map(|home| home.join(".local/state")))
+        .unwrap_or_else(|| PathBuf::from(".local/state"))
+}
+
+/// `$XDG_CACHE_HOME`, else `~/.cache`.
+pub fn cache_home() -> PathBuf {
+    absolute_env("XDG_CACHE_HOME")
+        .or_else(|| home().map(|home| home.join(".cache")))
+        .unwrap_or_else(|| PathBuf::from(".cache"))
+}
+
+/// `$HOME` when it is an absolute path.
+pub fn home_dir() -> Option<PathBuf> {
+    home()
+}
+
 /// `$XDG_CONFIG_HOME`, else `~/.config`.
 pub fn config_home() -> PathBuf {
     absolute_env("XDG_CONFIG_HOME")
@@ -73,4 +92,23 @@ pub fn system_config_paths() -> Vec<PathBuf> {
 
 pub fn values_path() -> PathBuf {
     config_home().join("denial-panel").join("values.json")
+}
+
+/// Per-extension state directory:
+/// `$XDG_STATE_HOME/denial-panel/extensions/<id>`.
+pub fn extension_state_dir(id: &str) -> PathBuf {
+    state_home()
+        .join("denial-panel")
+        .join("extensions")
+        .join(id)
+}
+
+/// Per-extension script storage file.
+pub fn script_state_path(id: &str) -> PathBuf {
+    extension_state_dir(id).join("state.json")
+}
+
+/// Per-extension script log file.
+pub fn script_log_path(id: &str) -> PathBuf {
+    extension_state_dir(id).join("script.log")
 }

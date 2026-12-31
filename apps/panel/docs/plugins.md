@@ -3,8 +3,7 @@
 `denial-panel` 本身不提供任何内置页面。所有页面都来自发行版软件包安装的**扩展**
 （也可以叫插件）：一个扩展是一个目录，里面有 `extension.json`，可选附带脚本、
 数据文件或其它资源。面板只负责发现、校验和渲染扩展，不把扩展的原生代码加载进
-面板进程；需要逻辑时，扩展通过外部解释器或独立的 `denial-panel-js` QuickJS
-helper 进程运行。
+面板进程；需要逻辑时，扩展通过独立的 `denial-panel-js` QuickJS helper 进程运行。
 
 本文面向扩展作者。Manifest 的完整机器可读定义见
 [`extension.schema.json`](../extension.schema.json)，可直接运行的例子见
@@ -182,7 +181,7 @@ XDG_CACHE_HOME="$tmp/cache" \
 | `description` | 否 | 本地化说明，每个语言文本最多 1000 字节 |
 | `version` | 否 | 最多 64 字节的版本字符串，可显示在扩展卡片与侧栏 |
 | `icon` | 否 | Denial 内置图标名（字母、数字、`-`、`_`，最多 64 字节），例如 `extension`、`wifi`、`volume`、`palette`；未知名称回退到扩展图标 |
-| `script` | 否 | 脚本提供者，见第 5 节；只能二选一：外部解释器或 QuickJS |
+| `script` | 否 | QuickJS 脚本提供者，见第 5 节；只接受 `{ "engine": "quickjs", "entry": "main.js" }` |
 | `dynamic` | 否 | 布尔值；为 `true` 时用脚本 `describe` 动态提供页面。省略时：有 `script` 且没有 `pages` 自动为 `true`，否则为 `false` |
 | `pages` | 条件必填 | 页面数组。没有 `script` 或 `dynamic = false` 时必填；动态扩展可以省略，或作为首次 `describe` 完成前的静态回退 |
 
@@ -347,35 +346,16 @@ pages[]                    页面：id, title, 可选 description, sections[]
 - 子进程的 stdin / stdout / stderr 都关闭，以当前用户权限运行，不提权。
 - 超时由面板配置 `actions.timeout_seconds` 控制（默认 30 秒，范围 1–600 秒）；
   退出码非 0 或超时视为失败，错误显示在底部状态提示。
-- 解释器、工具及其依赖由扩展包通过发行版包的 `depends` 声明；面板不负责安装。
+- `command` 调用的工具及其依赖由扩展包通过发行版包的 `depends` 声明；面板不负责安装。
 
-## 5. 脚本提供者
+## 5. 脚本提供者（QuickJS helper）
 
-脚本提供者让扩展拥有动态页面和动作逻辑。面板不会在自身进程里执行脚本：每次请求
-启动一个新的子进程，写入一个 JSON 请求到 stdin，关闭 stdin，从 stdout 读取一个
-JSON 响应，然后等待进程退出。超时会杀掉整个进程组。
+脚本提供者让扩展拥有动态页面和动作逻辑，只支持 QuickJS 形式。面板不会在自身进程里
+执行脚本：每次请求启动一个新的 `denial-panel-js` helper 子进程，写入一个 JSON 请求到
+stdin，关闭 stdin，从 stdout 读取一个 JSON 响应，然后等待进程退出。超时会杀掉整个
+进程组。面板二进制不链接 QuickJS，也不加载原生扩展代码。
 
-### 5.1 外部解释器
-
-```json
-{
-  "schema_version": 1,
-  "id": "org.example.scripted",
-  "name": "Scripted Example",
-  "script": {
-    "program": "/usr/bin/python3",
-    "args": ["{extension_dir}/main.py"]
-  }
-}
-```
-
-- `program` 必须是绝对路径且不含 `.` / `..`，直接启动，不经过 shell。
-- `args` 只展开 `{extension}` 和 `{extension_dir}`；`{id}`、`{value:...}` 等动作
-  占位符会报错（值通过 JSON 请求传递）。
-- 常见解释器路径：`/usr/bin/python3`、`/bin/sh`、`/usr/bin/node` 等；扩展包在
-  `depends` 中声明解释器依赖。
-
-### 5.2 QuickJS helper
+### 5.1 Manifest 与 helper
 
 ```json
 {
@@ -392,18 +372,19 @@ JSON 响应，然后等待进程退出。超时会杀掉整个进程组。
 - `engine` 必须是 `"quickjs"`；`entry` 是相对扩展目录的 JavaScript 文件路径，
   不能是绝对路径、不能含 `.` / `..` 或空路径段，且必须是扩展目录内的普通 UTF-8
   文件，最大 512 KiB。解析 manifest 与运行时都会检查，符号链接逃逸扩展目录会被
-  拒绝。
-- 面板读取 `entry` 源码，把 `source` 与 `timeout_ms` 加入请求 JSON，然后启动独立的
-  `denial-panel-js` helper 子进程。面板二进制本身不链接 QuickJS。
+  拒绝。`script` 不再接受 `program` / `args` 等外部解释器字段，未知字段会报错。
+- 面板读取 `entry` 源码，把 `source`、`timeout_ms`、`paths` 与 `state_file` 加入
+  请求 JSON，然后启动独立的 `denial-panel-js` helper 子进程。
 - helper 查找顺序：环境变量 `DENIAL_PANEL_JS_HELPER`（必须是存在的绝对路径）→
   `denial-panel` 可执行文件同目录 → 其上级目录 → `/usr/libexec/denial-panel/` →
   `/usr/lib/denial-panel/` → `/usr/bin/`。发行版包通常安装到
   `/usr/libexec/denial-panel/denial-panel-js`。
 - helper 为每个请求创建全新的 QuickJS runtime / context：内存上限 64 MiB、栈上限
   512 KiB、GC 阈值 4 MiB、由剩余时间驱动的 interrupt handler。没有 Node.js API
-  （`require`、`process`、`fs`、`fetch` 等）、模块加载器、网络或计时器宿主 API。
+  （`require`、`process`、`fs`、`fetch` 等）、模块加载器、网络或计时器宿主 API；
+  处理函数必须同步返回，不支持 Promise。
 
-### 5.3 动态页面与调用时机
+### 5.2 动态页面与调用时机
 
 - 省略 `pages` 或显式写 `"dynamic": true` 时，面板在以下时机调用脚本的
   `describe`：加载扩展、语言变化、控件值变化、动作成功完成之后。返回的 `pages`
@@ -413,12 +394,12 @@ JSON 响应，然后等待进程退出。超时会杀掉整个进程组。
 - 提供 `pages` 且没有 `dynamic: true`（也没有省略 `pages` 触发自动动态）时，
   脚本只处理 `action.handler`，不会自动调用 `describe`。
 - 每次 `describe` / `action` 都是全新进程，没有跨调用内存状态。需要持久化时，
-  使用面板保存的控件值，或由脚本自行写入扩展自己的数据文件（注意不要写入扩展
-  安装目录，系统包目录通常只读；当前用户可写的位置由扩展自行决定）。
+  使用面板保存的控件值、`panel.storage`（扩展私有 JSON 存储），或用
+  `panel.writeFile` 显式写入文件；不要写入扩展安装目录（系统包目录通常只读）。
 - 面板对同一个扩展的 `describe` 使用递增序号；过期的旧响应会被丢弃，不会覆盖
   新页面。
 
-### 5.4 请求 JSON（面板 → 脚本 stdin）
+### 5.3 请求 JSON（面板 → helper stdin）
 
 `describe` 请求示例：
 
@@ -426,42 +407,39 @@ JSON 响应，然后等待进程退出。超时会杀掉整个进程组。
 {
   "protocol": 1,
   "op": "describe",
-  "extension": "org.example.scripted",
-  "extension_dir": "/usr/share/denial-panel/extensions/org.example.scripted",
+  "extension": "org.example.scripted-js",
+  "extension_dir": "/usr/share/denial-panel/extensions/org.example.scripted-js",
   "language": "zh-Hans",
-  "values": { "count": 0, "mode": "normal" }
+  "values": { "count": 0, "mode": "normal" },
+  "source": "const api = globalThis.panel; ...",
+  "timeout_ms": 5000,
+  "paths": {
+    "home": "/home/user",
+    "data": "/home/user/.local/share",
+    "config": "/home/user/.config",
+    "state": "/home/user/.local/state",
+    "cache": "/home/user/.cache"
+  },
+  "state_file": "/home/user/.local/state/denial-panel/extensions/org.example.scripted-js/state.json"
 }
 ```
 
-`action` 请求示例：
-
-```json
-{
-  "protocol": 1,
-  "op": "action",
-  "extension": "org.example.scripted",
-  "extension_dir": "/usr/share/denial-panel/extensions/org.example.scripted",
-  "language": "en",
-  "handler": "bump",
-  "item": "bump",
-  "values": { "count": 3, "mode": "normal" }
-}
-```
-
-字段：
+`action` 请求额外带 `handler` 与 `item` 字段。字段说明：
 
 | 字段 | 说明 |
 | --- | --- |
 | `protocol` | 固定为 `1` |
 | `op` | `"describe"` 或 `"action"` |
 | `extension` | 扩展 `id` |
-| `extension_dir` | 扩展目录路径；QuickJS 形式为规范化后的绝对路径 |
+| `extension_dir` | 规范化后的扩展目录绝对路径 |
 | `language` | 面板当前语言标签（目前为 `en` 或 `zh-Hans`），用于脚本自行生成本地化文本 |
 | `handler` | 仅 `action`：动作条目声明的 `handler` 名 |
 | `item` | 仅 `action`：触发动作的条目 `id` |
 | `values` | 当前控件值映射（只包含有值的 toggle / choice / slider） |
-| `source` | 仅 QuickJS：`entry` 文件内容 |
-| `timeout_ms` | 仅 QuickJS：本次请求的超时毫秒数 |
+| `source` | `entry` 文件内容（UTF-8，最大 512 KiB） |
+| `timeout_ms` | 本次请求的超时毫秒数 |
+| `paths` | 当前 XDG 路径 `{ home, data, config, state, cache }`；`home` 可能为 `null` |
+| `state_file` | 扩展私有 `panel.storage` 状态文件路径 |
 
 `values` 的细节：
 
@@ -473,7 +451,7 @@ JSON 响应，然后等待进程退出。超时会杀掉整个进程组。
 - 成功 `describe` 后，后续请求会包含新页面中控件的默认值。
 - 值类型：toggle 为布尔值，choice 为字符串，slider 为数字。
 
-### 5.5 响应 JSON（脚本 stdout → 面板）
+### 5.4 响应 JSON（helper stdout → 面板）
 
 stdout 只能写一个 JSON 对象；调试输出和日志写到 stderr，否则会破坏协议。
 
@@ -528,7 +506,7 @@ stdout 只能写一个 JSON 对象；调试输出和日志写到 stderr，否则
   修改控件值，也不会让面板崩溃；动态扩展保留上一次成功的页面，并在首页显示
   警告；动作错误显示在底部状态提示。
 
-### 5.6 QuickJS 显式宿主 API
+### 5.5 QuickJS 显式宿主 API
 
 JavaScript 只能通过全局 `panel` 对象访问宿主能力；没有隐式文件系统、进程或网络
 访问：
@@ -538,24 +516,96 @@ JavaScript 只能通过全局 `panel` 对象访问宿主能力；没有隐式文
 | `panel.extension` | 当前扩展 `id`（只读字符串） |
 | `panel.extensionDir` | 规范化后的扩展目录绝对路径（只读字符串） |
 | `panel.language` | 面板当前语言标签（`en` 或 `zh-Hans`，只读字符串） |
-| `panel.describe(values, context)` | 脚本定义的函数，`describe` 请求调用；必须返回 `{ pages: [...] }` 或带 `error` 的对象。`context.item` 在 `describe` 时为 `null` |
+| `panel.paths` | 只读 `{ home, data, config, state, cache }`，来自当前 XDG 路径（`home` 可能为 `null`） |
+| `panel.describe(values, context)` | 脚本定义的函数，`describe` 请求调用；必须返回 `{ pages: [...] }`。`context.item` 在 `describe` 时为 `null` |
 | `panel.actions` | 普通对象；`panel.actions.<handler> = (values, context) => result` 定义动作处理函数。`context.item` 是触发动作的条目 `id` |
-| `panel.log(...args)` | 把参数格式化为一行写入 helper 的 stderr（字符串原样，其它值尝试 JSON）；单次最多 4 KiB，面板只保留前 16 KiB 用于错误提示 |
-| `panel.readText(relativePath)` | 读取扩展目录内的 UTF-8 文本文件并返回字符串。路径必须是相对路径，只含普通路径段（拒绝绝对路径、`.`、`..`、NUL 和逃逸扩展目录的符号链接），必须是普通文件且不超过 256 KiB；失败抛出 `Error` |
-| `panel.run(program, args?)` | 直接执行绝对路径程序（不经过 shell），`program` 不能含 `.` / `..` / 控制字符；`args` 为数组（元素转成字符串），最多 64 项、每项最多 4 KiB、不能含 NUL；stdin 关闭，stdout / stderr 各最多 256 KiB，受剩余脚本超时约束；返回 `{ success, code, stdout, stderr }`。启动失败、超时、输出超限等抛出 `Error`；非零退出码不抛异常，通过 `success` / `code` 表示 |
+| `panel.log(...args)` | 把参数格式化为一行写入 helper stderr（字符串原样，其它值尝试 JSON）；单次最多 4 KiB |
+| `console.log` / `console.warn` / `console.error`（以及 `info` / `debug`） | 等价于 `panel.log` |
+| `panel.readText(relativePath)` | 读取扩展目录内的 UTF-8 文本文件（相对路径、拒绝绝对路径 / `.` / `..` / 逃逸符号链接，最大 256 KiB），返回字符串；失败抛出 `Error` |
+| `panel.readFile(path)` | 读取绝对路径的 UTF-8 普通文件并返回字符串；路径不能含 `.` / `..` / 控制字符，最大 256 KiB；失败抛出 `Error` |
+| `panel.writeFile(path, text)` | 原子写入绝对路径的 UTF-8 文件（同目录临时文件 + 重命名）；新文件权限 0600，已有普通文件保留原权限；父目录必须存在，目标不能是符号链接 / 目录；文本最大 256 KiB |
+| `panel.getenv(name)` | 读取环境变量，返回字符串或 `null`；名称最多 256 字节，不能含 `=` / NUL |
+| `panel.storage.get/set/delete/keys` | 扩展私有 JSON 存储，见 5.6 |
+| `panel.run(program, args?, options?)` | 直接执行绝对路径程序（不经过 shell），见 5.5.1 |
 
 补充：
 
 - `panel.describe` 与 `panel.actions` 处理函数必须**同步**返回可 JSON 序列化的对象，
   不支持 Promise / 异步；返回 `undefined` 会报错。
-- `panel.run` 以当前用户权限运行，不提权；它不会因为非零退出码抛出异常，需要
-  检查 `result.success` / `result.code`。
-- `panel.readText` 只允许扩展目录内的文件；需要读取其它内容必须显式使用
-  `panel.run`，并自行承担权限与安全风险。
-- 最小 JavaScript 示例：
+- 所有宿主调用失败都转成 JS 异常；面板最终按普通脚本错误处理。
+
+#### 5.5.1 `panel.run` 选项
+
+```js
+const result = api.run("/usr/bin/tool", ["arg1"], {
+  input: "stdin text",
+  cwd: "/absolute/directory",
+  env: { EXTRA: "value" },
+  timeoutMs: 2000,
+});
+```
+
+- `program` 必须是绝对路径，不含 `.` / `..` / 控制字符；直接启动，不经过 shell。
+- `args` 为数组（元素转成字符串），最多 64 项、每项最多 4 KiB、不能含 NUL。
+- `options` 只能包含以下字段，未知字段报错：
+  - `input`：写入子进程 stdin 的字符串，最多 1 MiB；省略时 stdin 关闭；
+  - `cwd`：绝对路径工作目录（不含 `.` / `..` / 控制字符）；
+  - `env`：覆盖 / 追加到继承环境上的键值对，最多 64 项，键最多 256 字节且不能含
+    `=` / NUL，值最多 4096 字节且不能含 NUL；
+  - `timeoutMs`：1–120000 的整数毫秒，且不会超过剩余脚本超时；超时杀掉整个子进程组。
+- stdout / stderr 各最多 256 KiB，超过即抛错；返回
+  `{ success, code, stdout, stderr }`。非零退出码不抛异常，由 `success` / `code` 表示；
+  启动失败、超时、输出超限等抛出 `Error`。helper 用独立进程组运行子进程并设置
+  `PR_SET_PDEATHSIG`，避免兜底超时后残留直接子进程。
+
+### 5.6 日志、存储与文件访问
+
+**日志**
+
+- `panel.log` 与 `console.*` 写入 helper 的 stderr（单条最多 4 KiB，单次请求最多保留
+  前 16 KiB）。
+- 面板**始终**把 stderr 转发到自身 stderr（前缀 `panel: script <extension-id> [op]:`），
+  并追加到 `$XDG_STATE_HOME/denial-panel/extensions/<extension-id>/script.log`
+  （权限 0600；文件达到 256 KiB 后在下一次写入前轮转为 `script.log.1`）。
+- 脚本失败时，stderr 还会附在错误信息中显示在首页警告区 / 底部状态提示。
+- 面板自身日志写到 stderr，级别由 `RUST_LOG`（`error` / `warn` / `info` /
+  `debug`）控制；脚本日志不受 `RUST_LOG` 过滤。面板不提供内置日志查看页面。
+
+**`panel.storage`**
+
+- 数据保存在 `$XDG_STATE_HOME/denial-panel/extensions/<extension-id>/state.json`
+  （JSON `{ "schema_version": 1, "values": { ... } }`，原子写入、0600）。
+- 总大小最多 256 KiB、最多 256 个 key、key 最多 128 字节且不能含控制字符；值必须
+  可 JSON 序列化。`get` 对不存在的 key 返回 `undefined`，`keys()` 返回按字母排序的
+  数组，`delete` 删除不存在的 key 是空操作。
+- 与面板控件值 `values.json` 分开；升级 / 重装扩展保留数据，卸载扩展后仍保留。
+
+**文件访问**
+
+- `panel.readText` 只允许扩展目录内的文件；扩展随包资源用 `readText`。
+- `panel.readFile` / `panel.writeFile` 接受当前用户可访问的绝对路径，最大 256 KiB，
+  只处理 UTF-8 文本；`writeFile` 不创建父目录，拒绝符号链接 / 目录目标。
+- 所有宿主能力都以当前用户权限运行，不提权；`panel.readFile` / `panel.writeFile`
+  与 `panel.run` 能访问当前用户本来就能访问的资源，不是降权沙箱。需要特权时走
+  D-Bus / systemd 服务 + polkit，不要在脚本里调用 `sudo`。
+
+### 5.7 超时、输出与错误边界
+
+- 单次脚本请求超时由面板配置 `scripts.timeout_seconds` 控制（默认 5 秒，范围
+  1–120 秒）。超时后杀掉整个进程组；QuickJS helper 自己按 `timeout_ms` 中断脚本
+  并留出 500 ms 清理子进程、写出错误响应，面板再以进程组超时兜底。
+- stdout 上限 1 MiB；超过即视为错误。stderr 保留前 16 KiB 用于转发、日志文件与
+  失败时的错误提示。
+- QuickJS 源码上限 512 KiB；请求 JSON 上限 4 MiB；helper 内存上限 64 MiB、栈上限
+  512 KiB；`panel.run` 输出上限 256 KiB / 流；`panel.readText` / `panel.readFile` /
+  `panel.writeFile` 上限 256 KiB。
+
+### 5.8 最小 JavaScript 示例
 
 ```js
 const api = globalThis.panel;
+
+console.log("loaded", api.extension, "for", api.language);
 
 api.describe = (values, context) => ({
   pages: [
@@ -589,6 +639,7 @@ api.describe = (values, context) => ({
 
 api.actions.bump = (values, context) => {
   const count = Math.min(10, Number(values.count ?? 0) + 1);
+  api.storage.set("last", count);
   const zh = String(api.language).toLowerCase().startsWith("zh");
   return {
     ok: true,
@@ -598,59 +649,9 @@ api.actions.bump = (values, context) => {
 };
 ```
 
-### 5.7 超时、输出与错误边界
-
-- 单次脚本请求超时由面板配置 `scripts.timeout_seconds` 控制（默认 5 秒，范围
-  1–120 秒）。超时后杀掉整个进程组；QuickJS helper 自己按 `timeout_ms` 中断脚本
-  并留出 500 ms 清理子进程、写出错误响应，面板再以进程组超时兜底。
-- stdout 上限 1 MiB；超过即视为错误。stderr 只保留前 16 KiB，仅在脚本失败或
-  输出错误时附加到错误信息中；成功时 stderr 不显示（`panel.log` 也写到这里）。
-- QuickJS 源码上限 512 KiB；请求 JSON 上限 4 MiB；helper 内存上限 64 MiB、栈上限
-  512 KiB；`panel.run` 输出上限 256 KiB / 流；`panel.readText` 上限 256 KiB。
-- 外部解释器示例（Python 最小骨架）：
-
-```python
-import json
-import sys
-
-def build_pages():
-    return [{
-        "id": "main",
-        "title": "Demo",
-        "sections": [{
-            "items": [
-                {"id": "count", "type": "slider", "title": "Count",
-                 "min": 0, "max": 10, "default": 0},
-                {"id": "bump", "type": "action", "title": "Bump",
-                 "handler": "bump"},
-            ],
-        }],
-    }]
-
-request = json.load(sys.stdin)
-op = request["op"]
-language = request.get("language", "en")
-values = request.get("values") or {}
-
-if op == "describe":
-    print(json.dumps({"pages": build_pages()}))
-elif op == "action":
-    if request["handler"] == "bump":
-        count = int(values.get("count", 0)) + 1
-        message = f"计数现在是 {count}" if language.startswith("zh") else f"Count is now {count}"
-        print(json.dumps({"ok": True, "message": message,
-                          "values": {"count": count}}))
-    else:
-        print(json.dumps({"error": f"unknown handler {request['handler']!r}"}))
-```
-
-完整可运行示例：
-
-- [`examples/scripted/`](../examples/scripted/)：Python 外部解释器，动态页面、
-  滑块 / 选择、`bump` / `reset` handler，并演示 `language` 本地化；
-- [`examples/scripted-js/`](../examples/scripted-js/)：QuickJS helper，演示
-  `panel.log`、`panel.readText("note.txt")`、`panel.run("/bin/echo", ...)` 与
-  `bump` / `reset` / `echo` handler。
+完整可运行示例：[`examples/scripted-js/`](../examples/scripted-js/)，演示
+`panel.log` / `console`、`panel.readText("note.txt")`、`panel.run("/bin/echo", ...)`
+与 `bump` / `reset` / `echo` handler，附带 `PKGBUILD` 与 `debian/` 打包配方。
 
 ## 6. 控件值持久化
 
@@ -673,14 +674,13 @@ elif op == "action":
 ```text
 /usr/share/denial-panel/extensions/<extension-id>/
   extension.json
-  main.py 或 main.js     # 可选脚本
+  main.js                # 可选 QuickJS 脚本
   其它随包资源           # 可选
 ```
 
 面板通过 `$XDG_DATA_DIRS` 发现它；安装或升级后重启已打开的面板即可看到新页面。
 包名、版本、依赖与文件权限由 PKGBUILD / `debian/control` 决定；扩展包通常依赖
-`denial-panel`，脚本扩展还要声明解释器依赖（例如 Python 示例依赖 `python` /
-`python3`）；QuickJS 扩展不需要自带 helper，它由 `denial-panel` 包提供。
+`denial-panel`；QuickJS 扩展不需要自带 helper，它由 `denial-panel` 包提供。
 
 Arch / pacman 示例（`PKGBUILD`）：
 
@@ -733,8 +733,7 @@ dpkg-buildpackage -us -uc -b
 sudo apt install ../denial-panel-demo_1.0.0_all.deb
 ```
 
-完整可复制的配方见 [`examples/hello/`](../examples/hello/)、
-[`examples/scripted/`](../examples/scripted/) 与
+完整可复制的配方见 [`examples/hello/`](../examples/hello/) 与
 [`examples/scripted-js/`](../examples/scripted-js/)；面板自身打包说明见
 [`../packaging/README.md`](../packaging/README.md)。
 
@@ -765,22 +764,25 @@ sudo apt install ../denial-panel-demo_1.0.0_all.deb
   `--set scripts.timeout_seconds=15 --set actions.timeout_seconds=120`；环境变量
   `DENIAL_PANEL_SCRIPTS_TIMEOUT_SECONDS` / `DENIAL_PANEL_ACTIONS_TIMEOUT_SECONDS`
   也可用。可用字段见 [`../config.schema.json`](../config.schema.json)。
-- 手动测试外部脚本：把请求 JSON 写到文件后运行解释器，确认 stdout 只有一个
-  JSON 对象、日志都写 stderr；例如
-  `/usr/bin/python3 main.py < request.json`。
+- 手动测试 QuickJS helper：把请求 JSON（包含 `source`、`paths`、`state_file` 等字段）
+  写到文件后运行 helper，确认 stdout 只有一个 JSON 对象、日志都写 stderr；例如
+  `/usr/libexec/denial-panel/denial-panel-js < request.json`。
+- 扩展脚本日志写入
+  `$XDG_STATE_HOME/denial-panel/extensions/<extension-id>/script.log`，同时转发到
+  面板 stderr。
 - 找不到 QuickJS helper 时，设置
   `DENIAL_PANEL_JS_HELPER=/绝对路径/denial-panel-js`；相对路径或不存在会报错。
 - 常见解析错误：
-  - `program ... must be an absolute path`：`command.program` 或 `script.program`
-    必须是绝对路径且不含 `.` / `..`；
+  - `program ... must be an absolute path`：`command.program` 必须是绝对路径且不含
+    `.` / `..`；
   - `action must have either command or handler, not both`：二选一；
   - `uses a script handler but the extension has no script`：加了 `handler` 但顶层
     没有 `script`；
   - `dynamic requires a script`：写了 `dynamic: true` 但没有 `script`；
   - `pages is required unless the extension has a dynamic script`：静态扩展必须有
     `pages`；
-  - `script must have either engine or program, not both`：两种脚本提供者只能选
-    一种；
+  - `unknown script field "program"` / `unknown script engine "duktape" (expected quickjs)`：
+    `script` 只接受 `engine: "quickjs"` 与 `entry`，不再支持 `program` / `args`；
   - `... must be a string or an object mapping language tags to strings`：本地化
     字段格式不对；
   - `describe response pages: ...`：脚本返回的页面结构 / 数值 / 数量超限；
@@ -796,11 +798,11 @@ sudo apt install ../denial-panel-demo_1.0.0_all.deb
 - [`extension.schema.json`](../extension.schema.json)：manifest 完整 schema
 - [`examples/README.md`](../examples/README.md)：可运行示例与本地试用命令
 - [`examples/hello/`](../examples/hello/)：声明式扩展示例
-- [`examples/scripted/`](../examples/scripted/)：Python 外部解释器示例
 - [`examples/scripted-js/`](../examples/scripted-js/)：QuickJS helper 示例
 - [`../README.md`](../README.md)：面板功能、配置与打包说明
 - [`../../../docs/decisions/0010-extensible-panel.md`](../../../docs/decisions/0010-extensible-panel.md)、
   [`0011-panel-quickjs-helper.md`](../../../docs/decisions/0011-panel-quickjs-helper.md)、
   [`0012-panel-package-manager-only.md`](../../../docs/decisions/0012-panel-package-manager-only.md)、
-  [`0013-panel-i18n-and-control-motion.md`](../../../docs/decisions/0013-panel-i18n-and-control-motion.md)：
-  扩展边界、脚本协议、包管理器安装与本地化决策
+  [`0013-panel-i18n-and-control-motion.md`](../../../docs/decisions/0013-panel-i18n-and-control-motion.md)、
+  [`0014-panel-quickjs-only-scripts.md`](../../../docs/decisions/0014-panel-quickjs-only-scripts.md)：
+  扩展边界、脚本协议、包管理器安装、本地化与 QuickJS-only 决策

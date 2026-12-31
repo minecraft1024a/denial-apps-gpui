@@ -73,56 +73,6 @@ fn expand_arg(
     Ok(expanded)
 }
 
-/// Expands `{extension}` and `{extension_dir}` in a script provider's
-/// arguments. Scripts receive all values as JSON on stdin, so value and item
-/// placeholders are rejected here.
-pub fn expand_script_command(
-    command: &Command,
-    extension: &Extension,
-) -> Result<(std::path::PathBuf, Vec<String>), String> {
-    let mut args = Vec::with_capacity(command.args.len());
-    for arg in &command.args {
-        args.push(expand_script_arg(arg, extension)?);
-    }
-    Ok((command.program.clone(), args))
-}
-
-fn expand_script_arg(arg: &str, extension: &Extension) -> Result<String, String> {
-    let mut expanded = String::with_capacity(arg.len());
-    let mut rest = arg;
-    while let Some(open) = rest.find('{') {
-        let before = &rest[..open];
-        if before.contains('}') {
-            return Err(format!("unmatched '}}' in argument {arg:?}"));
-        }
-        expanded.push_str(before);
-        let after = &rest[open + 1..];
-        let close = after
-            .find('}')
-            .ok_or_else(|| format!("unclosed '{{' in argument {arg:?}"))?;
-        let key = &after[..close];
-        if key.contains('{') {
-            return Err(format!("nested '{{' in argument {arg:?}"));
-        }
-        let value = match key {
-            "extension" => extension.manifest.id.clone(),
-            "extension_dir" => extension.root.to_string_lossy().into_owned(),
-            _ => {
-                return Err(format!(
-                    "unknown placeholder {{{key}}} in script argument {arg:?} (expected {{extension}} or {{extension_dir}})"
-                ));
-            }
-        };
-        expanded.push_str(&value);
-        rest = &after[close + 1..];
-    }
-    if rest.contains('}') {
-        return Err(format!("unmatched '}}' in argument {arg:?}"));
-    }
-    expanded.push_str(rest);
-    Ok(expanded)
-}
-
 fn value_of(extension: &Extension, values: &Values, target: &str) -> Result<String, String> {
     let item = extension
         .manifest
@@ -239,26 +189,6 @@ mod tests {
             args,
             vec!["org.example.cmd", "go", "true", "3.0", "hello", "/tmp/ext"]
         );
-    }
-
-    #[test]
-    fn expands_script_placeholders_only() {
-        let extension = extension();
-        let command = Command {
-            program: PathBuf::from("/usr/bin/python3"),
-            args: vec![
-                "{extension_dir}/main.py".to_owned(),
-                "{extension}".to_owned(),
-            ],
-        };
-        let (program, args) = expand_script_command(&command, &extension).unwrap();
-        assert_eq!(program, PathBuf::from("/usr/bin/python3"));
-        assert_eq!(args, vec!["/tmp/ext/main.py", "org.example.cmd"]);
-        let bad = Command {
-            program: PathBuf::from("/bin/true"),
-            args: vec!["{value:on}".to_owned()],
-        };
-        assert!(expand_script_command(&bad, &extension).is_err());
     }
 
     #[test]

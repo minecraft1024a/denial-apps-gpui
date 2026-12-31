@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://denialwm.github.io/denial-apps-gpui/denial-panel/extension.schema.json",
   "title": "Denial Panel extension manifest",
-  "description": "An extension declares pages, sections and widgets, and may run a script provider to supply pages dynamically and handle actions. User-visible text fields accept a plain string or a localized object mapping language tags (for example en, zh-Hans, zh-CN) to text; the panel resolves them against Denial's current language and passes the language tag to script providers. A script provider is either an external interpreter (an absolute program plus argument vector) or a JavaScript entry file run by the separate denial-panel-js QuickJS helper process. The panel embeds no interpreter and never loads native code; scripts are external processes speaking JSON over stdin/stdout with a timeout and bounded output. The panel validates and bounds this file before showing or installing an extension.",
+  "description": "An extension declares pages, sections and widgets, and may run a script provider to supply pages dynamically and handle actions. User-visible text fields accept a plain string or a localized object mapping language tags (for example en, zh-Hans, zh-CN) to text; the panel resolves them against Denial's current language and passes the language tag to script providers. A script provider is a JavaScript entry file run by the separate denial-panel-js QuickJS helper process. The panel process embeds no interpreter and never loads native code; the helper is an external process speaking JSON over stdin/stdout with a timeout and bounded output. The panel validates and bounds this file before showing or installing an extension.",
   "type": "object",
   "required": [
     "schema_version",
@@ -35,55 +35,26 @@
       "description": "Name from Denial's built-in icon set (for example 'wifi', 'volume', 'palette', 'extension'); unknown names fall back to the extension icon."
     },
     "script": {
-      "description": "Optional script provider. Either an external interpreter started directly with an argument vector (no shell), or a JavaScript file run by the separate denial-panel-js QuickJS helper process. The provider receives one JSON request on stdin (including language, the panel's current tag such as en or zh-Hans) and writes one JSON object to stdout. With no pages, or with dynamic: true, the panel calls it with op: describe; actions with handler call it with op: action. Pages returned by describe may use localized objects for their text fields.",
-      "oneOf": [
-        {
-          "type": "object",
-          "description": "External interpreter process (for example /usr/bin/python3 or /usr/bin/node). The program is started directly with args (no shell); placeholders {extension} and {extension_dir} are expanded in args, never in program.",
-          "required": [
-            "program"
-          ],
-          "properties": {
-            "program": {
-              "type": "string",
-              "maxLength": 4096,
-              "description": "Absolute path to the interpreter or executable (for example /usr/bin/python3). Must not contain '.' or '..' components; placeholders are not expanded."
-            },
-            "args": {
-              "type": "array",
-              "maxItems": 64,
-              "items": {
-                "type": "string",
-                "maxLength": 4096
-              },
-              "description": "Arguments expanded without a shell. Placeholders: {extension}, {extension_dir}."
-            }
-          },
-          "additionalProperties": false
+      "type": "object",
+      "description": "JavaScript entry file run by the separate denial-panel-js QuickJS helper process. The helper has memory, stack and time limits, no Node.js APIs or module loader, and exposes only the explicit panel host API (logging, extension-local readText, direct absolute-program run with optional input/cwd/env/timeoutMs, per-extension storage, getenv, paths, readFile/writeFile, extension, extensionDir and language). The helper receives one JSON request on stdin (including language, the panel's current tag such as en or zh-Hans) and writes one JSON object to stdout. With no pages, or with dynamic: true, the panel calls it with op: describe; actions with handler call it with op: action. Pages returned by describe may use localized objects for their text fields.",
+      "required": [
+        "engine",
+        "entry"
+      ],
+      "properties": {
+        "engine": {
+          "const": "quickjs",
+          "description": "Use the bundled QuickJS helper process."
         },
-        {
-          "type": "object",
-          "description": "JavaScript entry file run by the separate denial-panel-js QuickJS helper process. The helper has memory, stack and time limits, no Node.js APIs or module loader, and exposes only the explicit panel host API (log, extension-local readText, direct absolute-program run, extension, extensionDir and language).",
-          "required": [
-            "engine",
-            "entry"
-          ],
-          "properties": {
-            "engine": {
-              "const": "quickjs",
-              "description": "Use the bundled QuickJS helper process."
-            },
-            "entry": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 4096,
-              "pattern": "^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$)).*[^/]$",
-              "description": "JavaScript file relative to the extension directory. Must not be absolute or contain '.' or '..' components; at most 512 KiB."
-            }
-          },
-          "additionalProperties": false
+        "entry": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "pattern": "^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$)).*[^/]$",
+          "description": "JavaScript file relative to the extension directory. Must not be absolute or contain '.' or '..' components; at most 512 KiB."
         }
-      ]
+      },
+      "additionalProperties": false
     },
     "dynamic": {
       "type": "boolean",

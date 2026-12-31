@@ -120,19 +120,13 @@ mod tests {
         assert_eq!(manifest.id, "org.example.hello");
         assert!(manifest.find_page("main").is_some());
 
-        let scripted = include_bytes!("../examples/scripted/extension.json");
-        let manifest = platform::manifest::parse_manifest(scripted).unwrap();
-        assert_eq!(manifest.id, "org.example.scripted");
-        assert!(manifest.dynamic);
-        assert!(manifest.script.is_some());
-
         let scripted_js = include_bytes!("../examples/scripted-js/extension.json");
         let manifest = platform::manifest::parse_manifest(scripted_js).unwrap();
         assert_eq!(manifest.id, "org.example.scripted-js");
         assert!(manifest.dynamic);
         assert_eq!(
             manifest.script,
-            Some(platform::manifest::ScriptProvider::QuickJs {
+            Some(platform::manifest::ScriptProvider {
                 entry: "main.js".to_owned()
             })
         );
@@ -143,12 +137,10 @@ mod tests {
         let extension_schema: serde_json::Value =
             serde_json::from_str(include_str!("../extension.schema.json")).unwrap();
         assert_eq!(extension_schema["required"][0], "schema_version");
+        assert_eq!(extension_schema["properties"]["script"]["type"], "object");
         assert_eq!(
-            extension_schema["properties"]["script"]["oneOf"]
-                .as_array()
-                .unwrap()
-                .len(),
-            2
+            extension_schema["properties"]["script"]["properties"]["engine"]["const"],
+            "quickjs"
         );
     }
 }
