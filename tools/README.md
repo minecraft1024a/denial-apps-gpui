@@ -11,4 +11,11 @@
     packaging 模板）
   - `check`：格式、clippy、测试、schema 校验、依赖登记检查
   - `package`：构建 release 二进制并生成发行版包
-- 脚本改动同样需要测试；`tools/check` 本身应能在干净 checkout 上运行。
+
+当前已落地：
+
+- [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD)：Arch Linux 拆分包配方，
+  由 `.github/workflows/pacman-repo.yml` 用于构建 `x86_64` / `aarch64` 包并发布
+  pacman 软件源；说明见 [`packaging/README.md`](packaging/README.md)。
+
+脚本改动同样需要测试；`tools/check` 本身应能在干净 checkout 上运行。

@@ -51,6 +51,28 @@ Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
 > 扩展文本支持语言映射对象、脚本请求带 `language`，滑块拖拽连续并复用共享弹簧
 > 动效（ADR-0010、ADR-0011、ADR-0012、ADR-0013、ADR-0014）；未做视觉验证。
 
+## 安装（Arch Linux / pacman）
+
+推送到 `main` 后由 GitHub Actions 自动构建 `x86_64` 与 `aarch64` 的 Arch 包
+（`denial-panel`、`denial-oobe`、`denial-oobe-service`），并发布到 GitHub Release
+作为 pacman 软件源。在 `/etc/pacman.conf` 中添加：
+
+```ini
+[denial-apps-gpui]
+SigLevel = Optional TrustAll
+Server = https://github.com/minecraft1024a/denial-apps-gpui/releases/download/pacman-$arch
+```
+
+然后安装：
+
+```sh
+sudo pacman -Sy
+sudo pacman -S denial-panel denial-oobe
+```
+
+软件源未签名；本地构建、发布流程与包内容见
+[`tools/packaging/README.md`](tools/packaging/README.md)。
+
 ## 文档
 
 先读 [`AGENTS.md`](AGENTS.md)（agent 与协作者的硬性规则），再按需阅读：

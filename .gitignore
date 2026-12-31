@@ -21,3 +21,8 @@
 
 # Local build output
 /dist/
+
+# makepkg work directories and packages in the Arch recipe directory
+/tools/packaging/arch/src/
+/tools/packaging/arch/pkg/
+/tools/packaging/arch/*.pkg.tar.zst

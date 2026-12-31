@@ -177,6 +177,9 @@ XDG_CACHE_HOME="$tmp/cache" XDG_RUNTIME_DIR="$tmp/run" \
 - [ ] `.desktop`、图标（512px）、metainfo、D-Bus service 文件（如有）齐全
 - [ ] Greeter：greetd 配置示例、会话文件、打包脚本与安全审查
 - [ ] 许可与第三方归属完整
+- [ ] 推送到 `main` 后 `.github/workflows/pacman-repo.yml` 自动构建
+      `x86_64` / `aarch64` 包并更新 `pacman-x86_64` / `pacman-aarch64` Release
+      （本地构建与客户端配置见 [`../tools/packaging/README.md`](../tools/packaging/README.md)）
 - [ ] 在 Denial 会话中由用户完成视觉与交互验收；greeter 在测试机 / VM 验收
 - [ ] 卸载 / 升级不会破坏用户配置（schema 迁移可回退）
 

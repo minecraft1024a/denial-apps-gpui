@@ -1,0 +1,129 @@
+# Maintainer: denial-apps-gpui contributors
+#
+# Split Arch Linux package recipe for the Denial system components in this
+# repository. It builds directly from the current checkout (no remote source):
+#
+#   cd tools/packaging/arch
+#   makepkg --nodeps
+#
+# CI uses this same PKGBUILD for both x86_64 and aarch64; the Rust toolchain is
+# installed separately via rustup at the version pinned by rust-toolchain.toml.
+
+pkgbase=denial-apps-gpui
+pkgname=('denial-panel' 'denial-oobe' 'denial-oobe-service')
+
+_repo_root="$(cd "$startdir/../../.." && pwd)"
+pkgver=0.1.0.r$(git -C "$_repo_root" rev-list --count HEAD 2>/dev/null || echo 0).g$(git -C "$_repo_root" rev-parse --short=7 HEAD 2>/dev/null || echo unknown)
+pkgrel=1
+arch=('x86_64' 'aarch64')
+url='https://github.com/denialwm/denial-apps-gpui'
+license=('GPL-3.0-or-later')
+source=()
+options=('!strip' '!debug' '!lto')
+
+makedepends=(
+  'rust'
+  'git'
+  'gcc'
+  'pkgconf'
+  'wayland'
+  'libxkbcommon'
+  'fontconfig'
+  'libxcb'
+  'libxkbcommon-x11'
+  'vulkan-icd-loader'
+)
+
+_gui_deps=(
+  'wayland'
+  'libxkbcommon'
+  'fontconfig'
+  'libxcb'
+  'libxkbcommon-x11'
+  'vulkan-icd-loader'
+)
+
+prepare() {
+  local repo_root
+  repo_root="$(cd "$startdir/../../.." && pwd)"
+  rm -rf "$srcdir/source"
+  mkdir -p "$srcdir/source"
+  tar -C "$repo_root" \
+    --exclude='./target' \
+    --exclude='./.git' \
+    --exclude='./tools/packaging/arch' \
+    -cf - . | tar -C "$srcdir/source" -xf -
+}
+
+build() {
+  cd "$srcdir/source"
+  # Keep build-time source paths out of binaries (QuickJS records __FILE__).
+  export CFLAGS="${CFLAGS:-} -ffile-prefix-map=$srcdir/source=/build/denial-apps-gpui"
+  export CXXFLAGS="${CXXFLAGS:-} -ffile-prefix-map=$srcdir/source=/build/denial-apps-gpui"
+  export RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$srcdir/source=/build/denial-apps-gpui"
+  cargo build --release --locked --workspace --bins -j "$(nproc)"
+}
+
+package_denial-panel() {
+  pkgdesc='Extensible Denial settings-style panel driven by installed packages'
+  depends=("${_gui_deps[@]}")
+  optdepends=('hicolor-icon-theme: icon theme directories')
+
+  install -Dm755 "$srcdir/source/target/release/denial-panel" \
+    "$pkgdir/usr/bin/denial-panel"
+  install -Dm755 "$srcdir/source/target/release/denial-panel-js" \
+    "$pkgdir/usr/libexec/denial-panel/denial-panel-js"
+  install -Dm644 "$srcdir/source/apps/panel/packaging/org.denialwm.Panel.desktop" \
+    "$pkgdir/usr/share/applications/org.denialwm.Panel.desktop"
+  install -Dm644 "$srcdir/source/apps/panel/packaging/org.denialwm.Panel.metainfo.xml" \
+    "$pkgdir/usr/share/metainfo/org.denialwm.Panel.metainfo.xml"
+  install -Dm644 "$srcdir/source/apps/panel/assets/org.denialwm.Panel.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/org.denialwm.Panel.svg"
+  install -Dm644 "$srcdir/source/apps/panel/assets/org.denialwm.Panel.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/org.denialwm.Panel.png"
+  install -Dm644 "$srcdir/source/LICENSE.md" \
+    "$pkgdir/usr/share/licenses/denial-panel/LICENSE.md"
+  install -Dm644 "$srcdir/source/LICENSES/GPL-3.0-only.txt" \
+    "$pkgdir/usr/share/licenses/denial-panel/GPL-3.0-only.txt"
+}
+
+package_denial-oobe() {
+  pkgdesc='Denial first-start wizard: a greetd greeter that sets the device up before there is any user'
+  depends=('denial-oobe-service' "${_gui_deps[@]}")
+  optdepends=(
+    'greetd: run denial-oobe as a greetd greeter'
+    'networkmanager: configure Wi-Fi during setup'
+    'iwd: configure Wi-Fi during setup'
+  )
+
+  install -Dm755 "$srcdir/source/target/release/denial-oobe" \
+    "$pkgdir/usr/bin/denial-oobe"
+  install -Dm644 "$srcdir/source/greeters/oobe/packaging/greetd.toml" \
+    "$pkgdir/usr/share/doc/denial-oobe/greetd.toml.example"
+  install -Dm644 "$srcdir/source/greeters/oobe/config.schema.json" \
+    "$pkgdir/usr/share/doc/denial-oobe/config.schema.json"
+  install -Dm644 "$srcdir/source/LICENSE.md" \
+    "$pkgdir/usr/share/licenses/denial-oobe/LICENSE.md"
+  install -Dm644 "$srcdir/source/LICENSES/GPL-3.0-only.txt" \
+    "$pkgdir/usr/share/licenses/denial-oobe/GPL-3.0-only.txt"
+}
+
+package_denial-oobe-service() {
+  pkgdesc='Root D-Bus service (org.denialwm.Oobe1) for the Denial first-start wizard'
+  depends=('dbus' 'shadow' 'systemd')
+
+  install -Dm755 "$srcdir/source/target/release/denial-oobe-service" \
+    "$pkgdir/usr/bin/denial-oobe-service"
+  install -Dm644 "$srcdir/source/greeters/oobe-service/packaging/denial-oobe-service.service" \
+    "$pkgdir/usr/lib/systemd/system/denial-oobe-service.service"
+  install -Dm644 "$srcdir/source/greeters/oobe-service/packaging/org.denialwm.Oobe1.service" \
+    "$pkgdir/usr/share/dbus-1/system-services/org.denialwm.Oobe1.service"
+  install -Dm644 "$srcdir/source/greeters/oobe-service/packaging/org.denialwm.Oobe1.conf" \
+    "$pkgdir/usr/share/dbus-1/system.d/org.denialwm.Oobe1.conf"
+  install -Dm644 "$srcdir/source/greeters/oobe-service/config.schema.json" \
+    "$pkgdir/usr/share/doc/denial-oobe-service/config.schema.json"
+  install -Dm644 "$srcdir/source/LICENSE.md" \
+    "$pkgdir/usr/share/licenses/denial-oobe-service/LICENSE.md"
+  install -Dm644 "$srcdir/source/LICENSES/GPL-3.0-only.txt" \
+    "$pkgdir/usr/share/licenses/denial-oobe-service/GPL-3.0-only.txt"
+}

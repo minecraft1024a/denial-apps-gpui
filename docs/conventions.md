@@ -14,6 +14,7 @@
 ├── .editorconfig
 ├── .gitignore
 ├── .cargo/config.toml         # jobs = -2，编译时给用户留出 CPU
+├── .github/workflows/         # CI：自动构建 Arch 包并发布 pacman 软件源
 ├── rust-toolchain.toml        # Rust 1.98.0 + clippy + rustfmt
 ├── Cargo.toml                 # 根 workspace（第一个组件落地时建立）
 ├── Cargo.lock
@@ -21,12 +22,12 @@
 ├── greeters/                  # 登录前组件：OOBE、登录管理器（greetd greeter）与配套系统服务
 ├── crates/                    # 共享 Rust crate：denial-app-*、denial-greeter-*
 ├── docs/                      # 仓库级文档与 ADR
-└── tools/                     # 仓库级脚本
+└── tools/                     # 仓库级脚本与打包配方（packaging/arch/PKGBUILD）
 ```
 
 - 根目录只允许放仓库级元文件（`AGENTS.md`、`README.md`、`LICENSE.md`、
-  `.editorconfig`、`.gitignore`、`.cargo/`、`rust-toolchain.toml`、`Cargo.toml`、
-  `Cargo.lock`），其他文件一律归位。
+  `.editorconfig`、`.gitignore`、`.cargo/`、`.github/`、`rust-toolchain.toml`、
+  `Cargo.toml`、`Cargo.lock`），其他文件一律归位。
 - 不建立没有内容的“预留目录”；空目录用说明性 README 说明用途。
 - 没有 `packages/`：本仓库不使用 Flutter / Dart。
 

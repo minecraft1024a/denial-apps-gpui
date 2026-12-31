@@ -1,0 +1,138 @@
+name: Build Arch packages and pacman repository
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pacman-repo-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build ${{ matrix.arch }} packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+            image: archlinux:base-devel
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            image: menci/archlinuxarm:latest
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Prepare build user and pacman
+        run: |
+          # pacman's download sandbox needs Landlock/seccomp support that is
+          # not available in every container runtime.
+          if ! grep -q '^DisableSandbox' /etc/pacman.conf; then
+            sed -i '/^\[options\]/a DisableSandbox' /etc/pacman.conf
+          fi
+          useradd -m -s /bin/bash builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git curl ca-certificates \
+            wayland libxkbcommon fontconfig libxcb libxkbcommon-x11 \
+            vulkan-icd-loader zstd
+
+      - name: Install Rust 1.98.0
+        run: |
+          runuser -u builder -- env \
+            HOME=/home/builder \
+            PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            bash -c 'curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain 1.98.0 --profile minimal'
+          runuser -u builder -- mkdir -p /home/builder/.cargo/registry /home/builder/.cargo/git
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/builder/.cargo/registry
+            /home/builder/.cargo/git
+          key: cargo-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-${{ matrix.arch }}-
+
+      - name: Build packages
+        run: |
+          runuser -u builder -- env \
+            HOME=/home/builder \
+            USER=builder \
+            CARGO_HOME=/home/builder/.cargo \
+            RUSTUP_HOME=/home/builder/.rustup \
+            PATH=/home/builder/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            CARGO_BUILD_JOBS="$(nproc)" \
+            PKGDEST="$GITHUB_WORKSPACE/dist/${{ matrix.arch }}" \
+            bash -c 'mkdir -p "$PKGDEST" && cd "$1" && makepkg --nodeps --noconfirm --cleanbuild' _ \
+            "$GITHUB_WORKSPACE/tools/packaging/arch"
+
+      - name: Create pacman repository database
+        run: |
+          cd "$GITHUB_WORKSPACE/dist/${{ matrix.arch }}"
+          repo-add --nocolor --quiet denial-apps-gpui.db.tar.gz ./*.pkg.tar.zst
+          # GitHub Release assets are flat files; replace repo-add's symlinks
+          # with real copies so the .db / .files names are downloadable too.
+          for name in denial-apps-gpui.db denial-apps-gpui.files; do
+            if [ -L "$name" ]; then
+              cp -fL "$name" "$name.tmp"
+              mv -f "$name.tmp" "$name"
+            fi
+          done
+          ls -la
+
+      - name: Upload packages artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pacman-${{ matrix.arch }}
+          path: dist/${{ matrix.arch }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish pacman repository releases
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download package artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Publish release per architecture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          publish() {
+            local arch="$1"
+            local dir="$2"
+            local tag="pacman-$arch"
+            local notes
+            notes="$(printf 'Automated pacman repository for %s. Add the following to /etc/pacman.conf:\n\n[denial-apps-gpui]\nSigLevel = Optional TrustAll\nServer = https://github.com/%s/releases/download/pacman-$arch\n' "$arch" "$GITHUB_REPOSITORY")"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release delete "$tag" --yes --cleanup-tag
+            fi
+            gh release create "$tag" "$dir"/* \
+              --title "Pacman repository ($arch)" \
+              --notes "$notes"
+          }
+          publish x86_64 artifacts/pacman-x86_64
+          publish aarch64 artifacts/pacman-aarch64
