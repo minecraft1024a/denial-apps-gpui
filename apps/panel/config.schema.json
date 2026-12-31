@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://denialwm.github.io/denial-apps-gpui/denial-panel/config.schema.json",
+  "title": "Denial Panel configuration",
+  "description": "denial-panel reads system defaults from $XDG_CONFIG_DIRS/denial-panel/config.toml and user settings from $XDG_CONFIG_HOME/denial-panel/config.toml. Unknown keys are kept and reported, never silently dropped. Denial's own appearance settings (theme, accent, glass, radius, font, scale, language, reduced motion) are not repeated here; they come live from Denial via denial-look.",
+  "type": "object",
+  "required": [
+    "schema_version"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1,
+      "description": "The schema this file is written for. Required and explicit so a migration can run before anything else is read."
+    },
+    "extensions": {
+      "type": "object",
+      "title": "Extensions",
+      "description": "Which installed extension pages the panel shows.",
+      "properties": {
+        "show_system": {
+          "type": "boolean",
+          "title": "Show system extensions",
+          "description": "Show extensions discovered under $XDG_DATA_DIRS/denial-panel/extensions. Extensions under $XDG_DATA_HOME (used for local testing and overrides) are always considered.",
+          "default": true,
+          "x-hot-reload": false
+        },
+        "hidden": {
+          "type": "array",
+          "title": "Hidden extensions",
+          "description": "Extension ids to hide without uninstalling them. Values persist when an extension is reinstalled.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "maxItems": 256,
+          "uniqueItems": true,
+          "default": [],
+          "x-hot-reload": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "actions": {
+      "type": "object",
+      "title": "Actions",
+      "description": "How extension-declared action commands run.",
+      "properties": {
+        "timeout_seconds": {
+          "type": "integer",
+          "title": "Action timeout (seconds)",
+          "description": "How long an extension action may run before it is killed. Commands run directly, without a shell.",
+          "default": 30,
+          "minimum": 1,
+          "maximum": 600,
+          "x-unit": "s",
+          "x-hot-reload": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "scripts": {
+      "type": "object",
+      "title": "Scripts",
+      "description": "How extension script providers (Python, JavaScript, shell, …) run. Scripts are external processes speaking JSON over stdin/stdout; the panel embeds no interpreter.",
+      "properties": {
+        "timeout_seconds": {
+          "type": "integer",
+          "title": "Script timeout (seconds)",
+          "description": "How long one script request (describe or action handler) may run before its process group is killed.",
+          "default": 5,
+          "minimum": 1,
+          "maximum": 120,
+          "x-unit": "s",
+          "x-hot-reload": false
+        }
+      },
+      "additionalProperties": true
+    },
+    "ui": {
+      "type": "object",
+      "title": "Interface",
+      "description": "Panel layout preferences. Theme, radius, scale and motion come from Denial.",
+      "properties": {
+        "sidebar_width": {
+          "type": "number",
+          "title": "Sidebar width",
+          "description": "Width of the navigation sidebar on wide windows, in logical pixels. Below sidebar_width + 480 the panel switches to the narrow layout.",
+          "default": 320,
+          "minimum": 240,
+          "maximum": 480,
+          "x-unit": "px",
+          "x-hot-reload": false
+        },
+        "show_versions": {
+          "type": "boolean",
+          "title": "Show extension versions",
+          "description": "Show an extension's version beside its name when its manifest provides one.",
+          "default": true,
+          "x-hot-reload": false
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "x-defaults-note": "Every leaf has a default, so an empty config.toml with only schema_version = 1 is valid. Invalid values fall back to the layer below with a warning; the file is never rewritten by the panel. Unknown keys are kept in memory and reported."
+}

@@ -168,6 +168,7 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | 组件 | 上游位置 | 与本仓库的关系 |
 | --- | --- | --- |
 | Settings | `denial-apps/apps/settings`，`denial-settings` | 桌面设置的主入口；控制面板只做补充或独立场景，不重复已有页面（ADR-0004） |
+| 可扩展面板 | 本仓库 `apps/panel`（`denial-panel`、`denial-panel-js`） | 默认无内置页面，只承载包管理器安装的声明式扩展页面（pacman / apt，无面板内安装入口）；脚本提供者用外部解释器进程或独立的 QuickJS helper 进程（JSON over stdin/stdout），面板进程不内嵌运行时；界面语言经 `denial_look::words` 跟随 Denial / 系统 locale，扩展 manifest 与脚本页面支持语言映射对象、脚本请求带 `language`；滑块拖拽连续、开关 / 分段选择使用 `denial_look_gpui::motion` 弹簧；不接管 Settings 已有页面，也不修改 Denial 设置（ADR-0010、ADR-0011、ADR-0012、ADR-0013） |
 | Welcome（首次启动向导） | `settings --welcome`，`denial-apps/apps/settings/src/settings/welcome.rs`、`src/welcome.rs`；文档 `docs/WELCOME_APP.md` | 写 `$XDG_CONFIG_HOME/denial/welcome`，每次启动以 `--welcome --autostart` 拉起；OOBE 必须先确定与它的关系（ADR-0003），不得同时运行两个向导 |
 | Polkit agent / Access / AppChooser / FileChooser / ScreenShare 对话框 | `denial-apps/apps/polkit` | 直接复用，不在本仓库重写 |
 | 锁屏 / 解锁 / 认证 | Denial shell + `deniald`（`--start-locked`、`denial-pin` PAM） | 登录后的认证由桌面负责；greeter 只处理登录前的 greetd 认证 |
@@ -214,13 +215,21 @@ island / group 内只用前景 0.08 填充或透明；错误用文字 + 图标�
 | 依赖 | 位置 | 版本 / commit | 用途 | 许可 |
 | --- | --- | --- | --- | --- |
 | `zbus` | workspace（`greeters/oobe`、`greeters/oobe-service`） | `5.19` | 系统总线客户端 / 服务（OOBE 服务、Wi-Fi、systemd locale / timezone） | MIT |
-| `toml` | workspace（`greeters/oobe`） | `0.9` | 解析管理员维护的系统配置 `config.toml` | MIT OR Apache-2.0 |
+| `toml` | workspace（`greeters/oobe`、`apps/panel`） | `0.9` | 解析配置 `config.toml` | MIT OR Apache-2.0 |
 | `futures-lite` | workspace（两个组件） | `2.6` | 异步 future / stream 组合 | Apache-2.0 OR MIT |
 | `async-channel` | workspace（两个组件） | `2.5` | 后台任务与 UI 之间的事件通道 | Apache-2.0 OR MIT |
 | `async-io` | workspace（`greeters/oobe`） | `2.6` | 异步 I/O（复用 `denial-look` 同一版本） | Apache-2.0 OR MIT |
-| `serde` / `serde_json` | workspace（`greeters/oobe`） | `1` | greetd IPC 的 JSON 消息与 Wi-Fi 配置序列化 | MIT OR Apache-2.0 |
+| `serde` / `serde_json` | workspace（`greeters/oobe`、`apps/panel`） | `1` | greetd IPC 的 JSON 消息、扩展 manifest 与 `values.json` | MIT OR Apache-2.0 |
 | `log` | workspace（两个组件） | `0.4` | stderr 日志，不记录凭据 | MIT OR Apache-2.0 |
-| `libc` | workspace（`greeters/oobe-service`） | `0.2` | 启动时 `geteuid()` 检查 root | MIT OR Apache-2.0 |
+| `libc` | workspace（`greeters/oobe-service`、`apps/panel`） | `0.2` | 启动时 `geteuid()` 检查 root；面板终止脚本进程组（`kill(-pgid)`）与设置 glibc 分配器 arena 上限 | MIT OR Apache-2.0 |
+| `tempfile` | workspace（`apps/panel` 的 dev-dependency） | `3.27` | 测试用临时隔离目录 | MIT OR Apache-2.0 |
+| `rquickjs`（含 `rquickjs-core` / `rquickjs-sys`） | workspace（`apps/panel` 的 `denial-panel-js` helper） | `0.15.0`（`=0.15.0`，`Cargo.lock` 锁定） | 独立 QuickJS helper 子进程执行 JavaScript 脚本提供者；编译 QuickJS-NG C 源码，`denial-panel` 主二进制不链接 | MIT |
+
+`rquickjs` 的替代方案评估见 [ADR-0011](decisions/0011-panel-quickjs-helper.md)：面板
+内嵌 QuickJS 会破坏进程隔离；要求系统 Node.js / Deno 依赖过重且暴露过多标准库；
+Boa 依赖多且没有直接内存上限，Rhai / mlua 不是 JavaScript，Duktape 绑定维护不足，
+V8 / wasm 运行时过重。因此只在独立 helper 中使用 `rquickjs`，并登记其 QuickJS-NG
+C 源码归属（MIT）。
 
 共享 crate `crates/denial-greeter-oobe-protocol` 为仓库内部代码（无第三方依赖），定义
 `org.denialwm.Oobe1` 的接口名、状态词与输入校验，OOBE 与服务共用。

@@ -1,0 +1,139 @@
+{
+  "schema_version": 1,
+  "id": "org.example.hello",
+  "name": {
+    "en": "Hello Panel",
+    "zh-Hans": "你好面板"
+  },
+  "description": {
+    "en": "A small example extension that exercises every widget type.",
+    "zh-Hans": "一个演示所有控件类型的小示例扩展。"
+  },
+  "version": "1.0.0",
+  "icon": "extension",
+  "pages": [
+    {
+      "id": "main",
+      "title": {
+        "en": "Hello",
+        "zh-Hans": "你好"
+      },
+      "description": {
+        "en": "Toggles, choices, sliders, info rows and an action.",
+        "zh-Hans": "开关、选项、滑动条、信息行和一个动作。"
+      },
+      "sections": [
+        {
+          "title": {
+            "en": "General",
+            "zh-Hans": "常规"
+          },
+          "items": [
+            {
+              "id": "enabled",
+              "type": "toggle",
+              "title": {
+                "en": "Enable greeting",
+                "zh-Hans": "启用问候"
+              },
+              "description": {
+                "en": "A boolean stored per extension and item id.",
+                "zh-Hans": "按扩展和条目 id 保存的布尔值。"
+              },
+              "default": true
+            },
+            {
+              "id": "tone",
+              "type": "choice",
+              "title": {
+                "en": "Tone",
+                "zh-Hans": "语气"
+              },
+              "description": {
+                "en": "Pick one of up to six options.",
+                "zh-Hans": "最多六个选项中选一个。"
+              },
+              "default": "friendly",
+              "options": [
+                {
+                  "value": "friendly",
+                  "label": {
+                    "en": "Friendly",
+                    "zh-Hans": "友好"
+                  }
+                },
+                {
+                  "value": "formal",
+                  "label": {
+                    "en": "Formal",
+                    "zh-Hans": "正式"
+                  }
+                }
+              ]
+            },
+            {
+              "id": "volume",
+              "type": "slider",
+              "title": {
+                "en": "Volume",
+                "zh-Hans": "音量"
+              },
+              "description": {
+                "en": "A smooth slider with a unit.",
+                "zh-Hans": "带单位的顺滑滑动条。"
+              },
+              "min": 0,
+              "max": 100,
+              "step": 1,
+              "default": 50,
+              "unit": "%"
+            },
+            {
+              "id": "about",
+              "type": "info",
+              "title": {
+                "en": "About",
+                "zh-Hans": "关于"
+              },
+              "description": {
+                "en": "Read-only text from the manifest.",
+                "zh-Hans": "来自清单的只读文本。"
+              },
+              "value": {
+                "en": "Example extension 1.0.0",
+                "zh-Hans": "示例扩展 1.0.0"
+              }
+            }
+          ]
+        },
+        {
+          "title": {
+            "en": "Actions",
+            "zh-Hans": "动作"
+          },
+          "items": [
+            {
+              "id": "notify",
+              "type": "action",
+              "title": {
+                "en": "Send a notification",
+                "zh-Hans": "发送通知"
+              },
+              "description": {
+                "en": "Runs /usr/bin/notify-send directly with expanded arguments.",
+                "zh-Hans": "直接运行 /usr/bin/notify-send，并展开参数。"
+              },
+              "command": {
+                "program": "/usr/bin/notify-send",
+                "args": [
+                  "Hello Panel",
+                  "enabled={value:enabled} tone={value:tone} volume={value:volume} extension={extension}"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,2 @@
+extension.json usr/share/denial-panel/extensions/org.example.scripted
+main.py usr/share/denial-panel/extensions/org.example.scripted

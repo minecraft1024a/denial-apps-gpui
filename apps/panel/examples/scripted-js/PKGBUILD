@@ -1,0 +1,21 @@
+# Example Arch Linux / pacman package for a JavaScript Denial Panel extension.
+# denial-panel ships the separate denial-panel-js QuickJS helper process.
+pkgname=denial-panel-scripted-js
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="JavaScript scripted example extension for Denial Panel"
+arch=('any')
+url="https://github.com/denialwm/denial-apps-gpui"
+license=('GPL-3.0-or-later')
+depends=('denial-panel')
+source=("extension.json" "main.js" "note.txt")
+sha256sums=('SKIP' 'SKIP' 'SKIP')
+
+package() {
+    install -Dm644 "$srcdir/extension.json" \
+        "$pkgdir/usr/share/denial-panel/extensions/org.example.scripted-js/extension.json"
+    install -Dm644 "$srcdir/main.js" \
+        "$pkgdir/usr/share/denial-panel/extensions/org.example.scripted-js/main.js"
+    install -Dm644 "$srcdir/note.txt" \
+        "$pkgdir/usr/share/denial-panel/extensions/org.example.scripted-js/note.txt"
+}

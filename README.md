@@ -41,6 +41,15 @@ Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
 > `tools/` 脚本待补。
 > 移植到第三方 Linux 发行版的步骤与已知缺口见
 > [`greeters/oobe/README.md`](greeters/oobe/README.md)。
+>
+> 另已落地可扩展面板 [`apps/panel/`](apps/panel/README.md)（二进制
+> `denial-panel` 与独立的 QuickJS helper `denial-panel-js`）：默认不提供任何
+> 页面，页面由声明式 `extension.json` 的 pacman（`.pkg.tar.zst`）/ apt
+> （`.deb`）扩展包安装到 `/usr/share/denial-panel/extensions/` 后提供，并可用
+> Python / shell 等外部解释器或独立的 QuickJS helper 实现动态页面与动作逻辑；
+> 只保留包管理器安装，界面文字跟随 Denial / 系统语言，扩展文本支持语言映射对象、
+> 脚本请求带 `language`，滑块拖拽连续并复用共享弹簧动效（ADR-0010、ADR-0011、
+> ADR-0012、ADR-0013）；未做视觉验证。
 
 ## 文档
 
@@ -56,6 +65,7 @@ Denial 的 Flutter 仍用于 shell 与插件，不属于本仓库。
 | [`docs/development.md`](docs/development.md) | 环境、命令、新增组件流程、测试、排错 |
 | [`docs/compatibility.md`](docs/compatibility.md) | Denial / GPUI / denial-apps / Rust 版本基线及升级流程 |
 | [`docs/decisions/README.md`](docs/decisions/README.md) | 架构决策记录（ADR）模板与待定决策 |
+| [`apps/panel/docs/plugins.md`](apps/panel/docs/plugins.md) | `denial-panel` 扩展（插件）开发指南：manifest、本地化、动作、脚本协议、QuickJS API 与打包 |
 
 ## 目录结构
 

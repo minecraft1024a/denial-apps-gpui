@@ -1,0 +1,13 @@
+Source: denial-panel-hello
+Section: utils
+Priority: optional
+Maintainer: Example Maintainer <example@example.org>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+
+Package: denial-panel-hello
+Architecture: all
+Depends: denial-panel
+Description: Example extension for Denial Panel
+ A declarative Denial Panel extension demonstrating toggle, choice, slider,
+ action and info widgets.

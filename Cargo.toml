@@ -20,8 +20,8 @@ denial-look = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91
 denial-look-gpui = { git = "https://github.com/denialwm/denial-apps.git", rev = "1a91d9e3749c487d2a04b1e8fa43e889bb9f244f" }
 denial-greeter-oobe-protocol = { path = "crates/denial-greeter-oobe-protocol" }
 
-# Third-party crates shared by more than one member; versions are the ones
-# Denial's own apps build against (denial-apps apps/settings/Cargo.toml).
+# Third-party crates used by workspace members; versions are the ones Denial's
+# own apps build against (denial-apps apps/settings/Cargo.toml).
 async-channel = "2.5"
 async-io = "2.6"
 futures-lite = "2.6"
@@ -31,6 +31,10 @@ toml = "0.9"
 zbus = "5.19"
 log = "0.4"
 libc = "0.2"
+tempfile = "3.27"
+# QuickJS bindings for the optional `denial-panel-js` helper process (MIT).
+# The panel binary itself does not link this crate; only the helper does.
+rquickjs = "=0.15.0"
 
 # denial-look-gpui names gpui by a path relative to its own checkout
 # (../../../gpui/crates/gpui), which no git dependency can resolve. Point that

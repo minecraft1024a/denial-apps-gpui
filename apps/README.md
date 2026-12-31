@@ -19,4 +19,4 @@
 
 | 组件 | 用途 | 状态 |
 | --- | --- | --- |
-| （暂无） | | |
+| [`panel/`](panel/README.md)（`denial-panel`） | 默认无内置页面的可扩展设置风格面板，页面由 pacman `.pkg.tar.zst` / apt `.deb` 扩展包提供（只保留包管理器安装），可选外部解释器或独立 QuickJS helper（`denial-panel-js`）脚本提供者，界面与扩展文本跟随 Denial / 系统语言（ADR-0010、ADR-0011、ADR-0012、ADR-0013） | 已实现，未做视觉验证 |

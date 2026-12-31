@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Panel
+Comment=Extensible settings-style panel whose pages come from installed packages
+Exec=denial-panel %U
+Icon=org.denialwm.Panel
+Terminal=false
+Categories=Settings;Utility;
+Keywords=panel;settings;extensions;plugins;
+StartupNotify=true
+SingleMainWindow=true

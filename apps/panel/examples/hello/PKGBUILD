@@ -1,0 +1,20 @@
+# Example Arch Linux / pacman package for a Denial Panel extension.
+# Build from this directory with `makepkg -si` (or `makepkg` to only build).
+# The installed manifest lands in /usr/share/denial-panel/extensions/<id>/,
+# which denial-panel discovers through $XDG_DATA_DIRS.
+
+pkgname=denial-panel-hello
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Example extension for Denial Panel"
+arch=('any')
+url="https://github.com/denialwm/denial-apps-gpui"
+license=('GPL-3.0-or-later')
+depends=('denial-panel')
+source=("extension.json")
+sha256sums=('SKIP')
+
+package() {
+    install -Dm644 "$srcdir/extension.json" \
+        "$pkgdir/usr/share/denial-panel/extensions/org.example.hello/extension.json"
+}

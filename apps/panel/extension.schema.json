@@ -1,0 +1,478 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://denialwm.github.io/denial-apps-gpui/denial-panel/extension.schema.json",
+  "title": "Denial Panel extension manifest",
+  "description": "An extension declares pages, sections and widgets, and may run a script provider to supply pages dynamically and handle actions. User-visible text fields accept a plain string or a localized object mapping language tags (for example en, zh-Hans, zh-CN) to text; the panel resolves them against Denial's current language and passes the language tag to script providers. A script provider is either an external interpreter (an absolute program plus argument vector) or a JavaScript entry file run by the separate denial-panel-js QuickJS helper process. The panel embeds no interpreter and never loads native code; scripts are external processes speaking JSON over stdin/stdout with a timeout and bounded output. The panel validates and bounds this file before showing or installing an extension.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "id",
+    "name"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "description": "Stable extension id (reverse-DNS recommended). Must not contain '..'. Also names the user extension directory."
+    },
+    "name": {
+      "$ref": "#/$defs/localizedTitle"
+    },
+    "description": {
+      "$ref": "#/$defs/localizedText"
+    },
+    "version": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "icon": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$",
+      "description": "Name from Denial's built-in icon set (for example 'wifi', 'volume', 'palette', 'extension'); unknown names fall back to the extension icon."
+    },
+    "script": {
+      "description": "Optional script provider. Either an external interpreter started directly with an argument vector (no shell), or a JavaScript file run by the separate denial-panel-js QuickJS helper process. The provider receives one JSON request on stdin (including language, the panel's current tag such as en or zh-Hans) and writes one JSON object to stdout. With no pages, or with dynamic: true, the panel calls it with op: describe; actions with handler call it with op: action. Pages returned by describe may use localized objects for their text fields.",
+      "oneOf": [
+        {
+          "type": "object",
+          "description": "External interpreter process (for example /usr/bin/python3 or /usr/bin/node). The program is started directly with args (no shell); placeholders {extension} and {extension_dir} are expanded in args, never in program.",
+          "required": [
+            "program"
+          ],
+          "properties": {
+            "program": {
+              "type": "string",
+              "maxLength": 4096,
+              "description": "Absolute path to the interpreter or executable (for example /usr/bin/python3). Must not contain '.' or '..' components; placeholders are not expanded."
+            },
+            "args": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "description": "Arguments expanded without a shell. Placeholders: {extension}, {extension_dir}."
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "JavaScript entry file run by the separate denial-panel-js QuickJS helper process. The helper has memory, stack and time limits, no Node.js APIs or module loader, and exposes only the explicit panel host API (log, extension-local readText, direct absolute-program run, extension, extensionDir and language).",
+          "required": [
+            "engine",
+            "entry"
+          ],
+          "properties": {
+            "engine": {
+              "const": "quickjs",
+              "description": "Use the bundled QuickJS helper process."
+            },
+            "entry": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^(?!/)(?!.*//)(?!.*(?:^|/)\\.{1,2}(?:/|$)).*[^/]$",
+              "description": "JavaScript file relative to the extension directory. Must not be absolute or contain '.' or '..' components; at most 512 KiB."
+            }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+    "dynamic": {
+      "type": "boolean",
+      "default": false,
+      "description": "Run the script with op: describe to supply pages (and re-run it after value changes or handler actions). Implied when pages is omitted; requires script."
+    },
+    "pages": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 64,
+      "items": {
+        "$ref": "#/$defs/page"
+      }
+    }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "page": {
+      "type": "object",
+      "required": [
+        "id",
+        "title",
+        "sections"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/localizedTitle"
+        },
+        "description": {
+          "$ref": "#/$defs/localizedText"
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/section"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "section": {
+      "type": "object",
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "title": {
+          "$ref": "#/$defs/localizedTitle"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/item"
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+    },
+    "item": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "$ref": "#/$defs/localizedTitle"
+        },
+        "description": {
+          "$ref": "#/$defs/localizedText"
+        },
+        "type": {
+          "enum": [
+            "toggle",
+            "choice",
+            "slider",
+            "action",
+            "info"
+          ]
+        },
+        "default": {},
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "value",
+              "label"
+            ],
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 128
+              },
+              "label": {
+                "$ref": "#/$defs/localizedTitle"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "step": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "unit": {
+          "$ref": "#/$defs/localizedUnit"
+        },
+        "command": {
+          "type": "object",
+          "required": [
+            "program"
+          ],
+          "properties": {
+            "program": {
+              "type": "string",
+              "description": "Absolute path to the executable. Must not contain '.' or '..' components; placeholders are not expanded in the program path."
+            },
+            "args": {
+              "type": "array",
+              "maxItems": 64,
+              "items": {
+                "type": "string",
+                "maxLength": 4096
+              },
+              "description": "Arguments expanded without a shell. Placeholders: {id}, {extension}, {extension_dir}, {value:<item-id>}."
+            }
+          },
+          "additionalProperties": false,
+          "description": "Runs a program directly (no shell) when the action is activated. Placeholders in args: {id}, {extension}, {extension_dir}, {value:<item-id>}. An action has either command or handler, not both."
+        },
+        "value": {
+          "$ref": "#/$defs/localizedValue"
+        },
+        "handler": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+          "description": "Name passed to the script provider with op: action. Requires a script on the manifest; an action has either command or handler, not both."
+        }
+      },
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "toggle"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "default": {
+                "type": "boolean"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "choice"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "options",
+              "default"
+            ],
+            "properties": {
+              "default": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "slider"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "min",
+              "max",
+              "default"
+            ],
+            "properties": {
+              "default": {
+                "type": "number"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "action"
+              }
+            }
+          },
+          "then": {
+            "oneOf": [
+              {
+                "required": [
+                  "command"
+                ]
+              },
+              {
+                "required": [
+                  "handler"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "info"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "value"
+            ],
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/localizedValue"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "localizedTitle": {
+      "description": "A plain string, or an object mapping language tags such as en, zh-Hans or zh-CN to text. The panel picks the current language, its base language, English, or the first entry, in that order.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 200,
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        }
+      ]
+    },
+    "localizedText": {
+      "description": "A plain string, or an object mapping language tags such as en, zh-Hans or zh-CN to text. The panel picks the current language, its base language, English, or the first entry, in that order.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 1000
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      ]
+    },
+    "localizedValue": {
+      "description": "A plain string, or an object mapping language tags such as en, zh-Hans or zh-CN to text. The panel picks the current language, its base language, English, or the first entry, in that order.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 1000,
+          "minLength": 1
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        }
+      ]
+    },
+    "localizedUnit": {
+      "description": "A plain string, or an object mapping language tags such as en, zh-Hans or zh-CN to text. The panel picks the current language, its base language, English, or the first entry, in that order.",
+      "oneOf": [
+        {
+          "type": "string",
+          "maxLength": 24
+        },
+        {
+          "type": "object",
+          "minProperties": 1,
+          "maxProperties": 16,
+          "propertyNames": {
+            "pattern": "^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "not": {
+          "required": [
+            "script"
+          ]
+        }
+      },
+      "then": {
+        "required": [
+          "pages"
+        ]
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "dynamic"
+        ],
+        "properties": {
+          "dynamic": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "script"
+        ]
+      }
+    }
+  ]
+}

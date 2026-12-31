@@ -63,3 +63,29 @@
   ——OOBE 更新由系统服务直接调用各发行版的包管理器（pacman / apt-get / dnf /
   zypper / apk / xbps-install），彻底移除对 `org.denialwm.Packages1` 与
   `denial-packages` 的依赖。
+- `0010-extensible-panel.md`：已决定，见
+  [0010-extensible-panel.md](0010-extensible-panel.md)
+  ——`denial-panel` 是默认无内置页面的设置风格外壳，内容由声明式
+  `extension.json` 扩展包（pacman `.pkg.tar.zst` / apt `.deb`，安装到
+  `/usr/share/denial-panel/extensions/<id>/`）提供；可选外部脚本提供者
+  （Python / shell 等解释器进程，JSON over stdin/stdout）提供动态页面与动作逻辑，
+  面板不内嵌运行时、不加载原生代码；动作直接执行绝对路径程序且不经 shell；可选的
+  `--install` 用户级导入按不可信输入校验并只写用户目录（该用户级导入与界面安装
+  入口已由 0012 取代）。JavaScript 形式由 0011 扩展。
+- `0011-panel-quickjs-helper.md`：已决定，见
+  [0011-panel-quickjs-helper.md](0011-panel-quickjs-helper.md)
+  ——JavaScript 脚本提供者使用独立的 `denial-panel-js` QuickJS helper 子进程
+  （`rquickjs 0.15.0`），面板保持外部进程 JSON 协议与进程组超时 / 输出上限，
+  不链接 QuickJS；helper 配置内存 / 栈 / 时间限制，只暴露显式 `panel` 宿主 API
+  （`log`、扩展目录内 `readText`、无 shell 的 `run`）。
+- `0012-panel-package-manager-only.md`：已决定，见
+  [0012-panel-package-manager-only.md](0012-panel-package-manager-only.md)
+  ——部分取代 0010：删除 `--install` / `--remove`、界面安装 / 移除按钮、portal
+  `FileChooser` 与归档解析依赖，只保留 pacman / apt 包管理器安装；空状态居中；
+  界面文字经 `denial_look::words` 跟随 Denial 语言 / 系统 locale。
+- `0013-panel-i18n-and-control-motion.md`：已决定，见
+  [0013-panel-i18n-and-control-motion.md](0013-panel-i18n-and-control-motion.md)
+  ——部分取代 0012 中“扩展 manifest 文字不做自动翻译”的说明：扩展文本字段与脚本
+  `describe` 页面支持字符串或语言映射对象，脚本请求带 `language` / QuickJS
+  `panel.language`；滑块拖拽改为全分辨率连续跟随、松手按 `step` 提交，开关与分段
+  选择使用共享 `denial_look_gpui::motion` 弹簧动效对齐 Settings。

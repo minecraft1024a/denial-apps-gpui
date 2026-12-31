@@ -1,0 +1,1 @@
+This text file ships with the extension and is read through panel.readText().

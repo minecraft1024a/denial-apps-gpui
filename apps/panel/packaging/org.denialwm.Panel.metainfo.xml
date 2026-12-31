@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.denialwm.Panel</id>
+  <name>Panel</name>
+  <summary>Extensible settings-style panel driven by installed packages</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <description>
+    <p>
+      Denial Panel is a settings-style shell that ships with no pages of its own.
+      Pages are contributed by declarative extension packages (.deb or .tar.zst)
+      installed by the distribution package manager (pacman / apt). Each extension describes pages,
+      sections and widgets in extension.json; no native code is loaded into the panel.
+      Dynamic extensions may run an external interpreter or a separate QuickJS helper
+      process through a bounded JSON protocol.
+    </p>
+    <p>
+      The panel follows Denial's theme, materials, language, input and inset
+      handling, and stores extension widget values in the user's configuration
+      directory.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.denialwm.Panel.desktop</launchable>
+  <provides>
+    <binary>denial-panel</binary>
+  </provides>
+  <categories>
+    <category>Settings</category>
+    <category>Utility</category>
+  </categories>
+  <url type="homepage">https://github.com/denialwm/denial-apps-gpui</url>
+  <content_rating type="oars-1.1"/>
+</component>

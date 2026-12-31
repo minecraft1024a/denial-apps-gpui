@@ -1,0 +1,3 @@
+extension.json usr/share/denial-panel/extensions/org.example.scripted-js
+main.js usr/share/denial-panel/extensions/org.example.scripted-js
+note.txt usr/share/denial-panel/extensions/org.example.scripted-js

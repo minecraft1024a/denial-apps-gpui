@@ -1,0 +1,36 @@
+[package]
+name = "denial-panel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+description = "An extensible Denial settings-style panel whose pages come from installed extension packages."
+default-run = "denial-panel"
+
+[[bin]]
+name = "denial-panel"
+path = "src/main.rs"
+
+[[bin]]
+name = "denial-panel-js"
+path = "src/bin/denial-panel-js/main.rs"
+
+[lib]
+name = "denial_panel"
+path = "src/lib.rs"
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+denial-look.workspace = true
+denial-look-gpui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+log.workspace = true
+libc.workspace = true
+rquickjs.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

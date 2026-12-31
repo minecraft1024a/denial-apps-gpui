@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "id": "org.example.scripted-js",
+  "name": "Scripted JS Example",
+  "description": "A dynamic extension whose pages, values and actions are computed by main.js in the QuickJS helper process.",
+  "version": "1.0.0",
+  "icon": "extension",
+  "script": {
+    "engine": "quickjs",
+    "entry": "main.js"
+  }
+}

@@ -19,6 +19,7 @@
 | 做登录管理器 / greeter | `architecture.md` 的“Greeter 运行形态”、`reuse.md` 的“登录管理器”、`decisions/README.md` 的 0001 / 0002 |
 | 做 OOBE，确认和 Denial Welcome 的关系 | `reuse.md` 的“已有组件”、`decisions/README.md` 的 0003 |
 | 做控制面板，确认和 Denial Settings 的关系 | `reuse.md` 的“已有组件”、`decisions/README.md` 的 0004 |
+| 写 denial-panel 扩展（插件） | [`../apps/panel/docs/plugins.md`](../apps/panel/docs/plugins.md) |
 | 用主题、材料、岛屿、输入框、虚拟列表 | `reuse.md` 的“GPUI 共享库”、`architecture.md` 的“界面与材料” |
 | 处理软键盘、IME、手机 insets | `reuse.md` 的“软键盘与输入 / insets”、`architecture.md` 的“输入与 insets” |
 | 读写 Denial 设置 | `reuse.md` 的“Denial 设置”、`architecture.md` 的“设置集成” |
