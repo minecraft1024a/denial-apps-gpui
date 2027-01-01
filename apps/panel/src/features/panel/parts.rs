@@ -83,7 +83,6 @@ impl Panel {
             )
             .child(
                 div()
-                    .cull_offscreen()
                     .id("sidebar-scroll")
                     .flex_1()
                     .min_h_0()
@@ -134,7 +133,6 @@ impl Panel {
                 let key = self.screen.key();
                 let scroll = self.scroll(&key);
                 let pane = div()
-                    .cull_offscreen()
                     .id("page-scroll")
                     .flex_1()
                     .min_h_0()
@@ -200,7 +198,6 @@ impl Panel {
                 .child(div().w_full().max_w(px(560.)).child(self.empty_state()))
         } else {
             let pane = div()
-                .cull_offscreen()
                 .id("narrow-scroll")
                 .size_full()
                 .overflow_y_scroll()
